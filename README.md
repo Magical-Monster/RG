@@ -4,7 +4,6 @@
 
 它参考 Remotion Studio 的创作流程：先定义 **Composition**（画幅、帧率、背景、字幕样式），在时间线上排列片段，实时预览合成结果，最后执行一次「渲染」得到 MP4。与 Remotion 不同，本应用是可视化时间线编辑器，不要求在界面里编写 React/TSX 代码。
 
-项目按**四人分工**拆成四个 npm workspace 包：`packages/platform`（A：平台与数据契约）、`packages/studio`（B：播放器与剪辑界面）、`packages/captions`（C：字幕与语音识别）、`packages/app`（D：媒体引擎、渲染与集成）。每个包都有独立的 README、类型检查和测试入口，详见 [TEAM.md](TEAM.md)。
 
 ![字幕生成后的剪辑台](docs/screenshots/04-subtitles.png)
 
