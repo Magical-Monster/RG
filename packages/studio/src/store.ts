@@ -585,12 +585,6 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         draft.clips = draft.clips.filter((clip) => clip.trackId !== trackId);
         draft.tracks = draft.tracks.filter((item) => item.id !== trackId);
       }, selectedClipRemoved ? { selection: null, pause: true } : { pause: state.playing && clipCount > 0 });
-      showToast(
-        clipCount > 0
-          ? `已删除音轨「${track.name}」及其 ${clipCount} 个片段，可撤销恢复`
-          : `已删除空音轨「${track.name}」，可撤销恢复`,
-        'success',
-      );
     },
 
     splitAtPlayhead: () => {
@@ -728,7 +722,6 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       if (!state.selection) return;
       const selection = state.selection;
       if (selection.type === 'clip') {
-        let removedTrackName: string | null = null;
         commitEdit((draft) => {
           const target = draft.clips.find((clip) => clip.id === selection.id);
           if (!target) return;
@@ -736,13 +729,9 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           draft.clips = draft.clips.filter((clip) => clip.id !== selection.id);
           // Deleting the last clip of an audio track also removes that empty lane.
           if (track?.kind === 'audio' && !draft.clips.some((clip) => clip.trackId === target.trackId)) {
-            removedTrackName = track.name;
             draft.tracks = draft.tracks.filter((item) => item.id !== target.trackId);
           }
         }, { selection: null });
-        if (removedTrackName) {
-          showToast(`已删除片段并移除空音轨「${removedTrackName}」，可撤销恢复`, 'success');
-        }
       } else {
         commitEdit((draft) => {
           draft.subtitles = draft.subtitles.filter((cue) => cue.id !== selection.id);
