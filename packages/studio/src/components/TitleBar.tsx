@@ -5,6 +5,7 @@ import {
   Download,
   LoaderCircle,
   Minus,
+  Save,
   Sparkles,
   Square,
   X,
@@ -23,7 +24,9 @@ export function TitleBar() {
   const name = useEditorStore((state) => state.project.name);
   const duration = useEditorStore((state) => getProjectDuration(state.project));
   const saveStatus = useEditorStore((state) => state.saveStatus);
+  const dirty = useEditorStore((state) => state.dirty);
   const lastSavedAt = useEditorStore((state) => state.lastSavedAt);
+  const saveCurrent = useEditorStore((state) => state.saveCurrent);
   const setProjectName = useEditorStore((state) => state.setProjectName);
   const setModal = useEditorStore((state) => state.setModal);
   const [draft, setDraft] = useState(name);
@@ -56,9 +59,11 @@ export function TitleBar() {
     ? '正在保存…'
     : saveStatus === 'error'
       ? '保存失败'
-      : saveStatus === 'saved'
-        ? `已保存${lastSavedAt ? ` ${formatSavedTime(lastSavedAt)}` : ''}`
-        : '准备就绪';
+      : saveStatus === 'unsaved'
+        ? '未保存'
+        : saveStatus === 'saved'
+          ? `已保存${lastSavedAt ? ` ${formatSavedTime(lastSavedAt)}` : ''}`
+          : '准备就绪';
 
   return (
     <header
@@ -107,7 +112,7 @@ export function TitleBar() {
         <div className={`save-status save-${saveStatus}`} title={savedText}>
           {saveStatus === 'saving' ? (
             <LoaderCircle size={12} className="spin" />
-          ) : saveStatus === 'error' ? (
+          ) : saveStatus === 'error' || saveStatus === 'unsaved' ? (
             <AlertCircle size={12} />
           ) : (
             <Check size={12} />
@@ -119,6 +124,17 @@ export function TitleBar() {
       <div className="titlebar-spacer" />
 
       <div className="titlebar-actions">
+        <button
+          type="button"
+          className="btn btn-subtle titlebar-save-btn"
+          disabled={!dirty || saveStatus === 'saving'}
+          onClick={() => void saveCurrent()}
+          title={dirty ? '保存项目 (Ctrl+S)' : '没有未保存的修改'}
+          data-testid="titlebar-save"
+        >
+          {saveStatus === 'saving' ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />}
+          <span>保存</span>
+        </button>
         <button
           type="button"
           className="btn btn-subtle titlebar-caption-btn"

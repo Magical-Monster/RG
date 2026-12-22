@@ -201,11 +201,14 @@ export interface YingjianApi {
   windowToggleMaximize(): Promise<boolean>;
   windowClose(): Promise<void>;
   isWindowMaximized(): Promise<boolean>;
+  notifyUiReady(): Promise<void>;
+  confirmClose(): Promise<void>;
   pathForFile(file: File): string;
   onImportProgress(callback: (progress: ImportProgress) => void): () => void;
   onAsrProgress(callback: (progress: AsrProgress) => void): () => void;
   onExportProgress(callback: (progress: ExportProgress) => void): () => void;
   onWindowMaximized(callback: (maximized: boolean) => void): () => void;
+  onCloseRequested(callback: () => void): () => void;
 }
 
 declare global {

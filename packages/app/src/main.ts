@@ -45,6 +45,8 @@ let toolsStatus: ReturnType<MediaService['toolsStatus']> | null = null;
 let demoDir = '';
 let asrRunning = false;
 let exportRunning = false;
+let rendererReady = false;
+let allowClose = false;
 
 function resolveVendorDir(): string {
   const exe = process.platform === 'win32' ? '.exe' : '';
@@ -323,9 +325,19 @@ function registerIpc(): void {
     mainWindow?.close();
   });
   handle('window:isMaximized', () => mainWindow?.isMaximized() ?? false);
+  handle('app:uiReady', () => {
+    rendererReady = true;
+  });
+  handle('window:confirmClose', () => {
+    if (!mainWindow) return;
+    allowClose = true;
+    mainWindow.close();
+  });
 }
 
 function createWindow(): void {
+  rendererReady = false;
+  allowClose = false;
   const win = new BrowserWindow({
     width: 1480,
     height: 940,
@@ -353,6 +365,11 @@ function createWindow(): void {
   });
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
+  });
+  win.on('close', (event) => {
+    if (allowClose || !rendererReady) return;
+    event.preventDefault();
+    win.webContents.send('window:close-requested');
   });
   win.on('maximize', () => win.webContents.send('window:maximized', true));
   win.on('unmaximize', () => win.webContents.send('window:maximized', false));

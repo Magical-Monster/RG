@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Captions,
   Clapperboard,
   Film,
   FolderOpen,
@@ -78,6 +79,40 @@ function clipSourceTime(clip: Clip, asset: MediaAsset, playhead: number): number
   return Math.max(0, Math.min(maxSource, clip.sourceStart + relative * clip.speed));
 }
 
+/**
+ * The first render often happens before media metadata is available, so the
+ * initial `currentTime` assignment is ignored. Re-align once the browser has
+ * enough data; otherwise a paused preview can stay on frame 0 (often black)
+ * even though the playhead and project duration are correct.
+ */
+function syncVideoFrame(element: HTMLVideoElement, clip: Clip, asset: MediaAsset): void {
+  const state = useEditorStore.getState();
+  if (state.playing) return;
+  if (activeVisualClip(state.project, state.playhead)?.id !== clip.id) return;
+  const target = clipSourceTime(clip, asset, state.playhead);
+  if (Math.abs(element.currentTime - target) > 0.02) {
+    try {
+      element.currentTime = target;
+    } catch {
+      /* metadata may still be incomplete */
+    }
+  }
+}
+
+function syncAudioPosition(element: HTMLAudioElement, clip: Clip, asset: MediaAsset): void {
+  const state = useEditorStore.getState();
+  if (state.playing) return;
+  if (state.playhead < clip.start - 1e-6 || state.playhead >= clip.start + clip.duration - 1e-6) return;
+  const target = clipSourceTime(clip, asset, state.playhead);
+  if (Math.abs(element.currentTime - target) > 0.025) {
+    try {
+      element.currentTime = target;
+    } catch {
+      /* metadata may still be incomplete */
+    }
+  }
+}
+
 interface CaptionLayerProps {
   cues: SubtitleCue[];
   project: Project;
@@ -123,6 +158,7 @@ export function PreviewStage() {
   const loadDemoProject = useEditorStore((state) => state.loadDemoProject);
   const importFromPicker = useEditorStore((state) => state.importFromPicker);
   const seekTo = useEditorStore((state) => state.seekTo);
+  const pause = useEditorStore((state) => state.pause);
 
   usePlaybackDriver();
 
@@ -257,6 +293,10 @@ export function PreviewStage() {
 
   const hasContent = project.clips.length > 0 || project.subtitles.length > 0;
   const hasVisualClips = visual.length > 0;
+  const nextVisual = useMemo(
+    () => visualsWithAssets.find(({ clip }) => clip.start > playhead + 0.001),
+    [visualsWithAssets, playhead],
+  );
 
   return (
     <section className="preview-panel">
@@ -310,6 +350,8 @@ export function PreviewStage() {
                   preload="auto"
                   playsInline
                   poster={asset.thumb ? thumbUrl(asset.id) : undefined}
+                  onLoadedMetadata={(event) => syncVideoFrame(event.currentTarget, clip, asset)}
+                  onLoadedData={(event) => syncVideoFrame(event.currentTarget, clip, asset)}
                   tabIndex={-1}
                 />
               );
@@ -324,14 +366,46 @@ export function PreviewStage() {
                 }}
                 src={assetUrl(asset.id)}
                 preload="auto"
+                onLoadedMetadata={(event) => syncAudioPosition(event.currentTarget, clip, asset)}
               />
             ))}
 
+            {hasContent && hasVisualClips && !activeClip && (
+              <div className="stage-gap" data-testid="stage-gap">
+                <Clapperboard size={Math.max(22, stageSize.height * 0.045)} />
+                <strong>此刻没有画面</strong>
+                <span>
+                  {nextVisual
+                    ? `下一段画面从 ${formatDuration(nextVisual.clip.start)} 开始`
+                    : '画面片段已经结束'}
+                </span>
+                {nextVisual && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm stage-gap-btn"
+                    onClick={() => {
+                      pause();
+                      seekTo(nextVisual.clip.start);
+                    }}
+                  >
+                    <ArrowRight size={13} />
+                    跳到下一段画面
+                  </button>
+                )}
+              </div>
+            )}
+
             {!hasVisualClips && hasContent && (
               <div className="stage-audio-only">
-                <Music size={Math.max(22, stageSize.height * 0.045)} />
-                <strong>声音作品</strong>
-                <span>{project.clips.length} 个音频片段 · {formatDuration(duration)}</span>
+                {audioWithAssets.length > 0
+                  ? <Music size={Math.max(22, stageSize.height * 0.045)} />
+                  : <Captions size={Math.max(22, stageSize.height * 0.045)} />}
+                <strong>{audioWithAssets.length > 0 ? '声音作品' : '仅字幕'}</strong>
+                <span>
+                  {audioWithAssets.length > 0
+                    ? `${audioWithAssets.length} 个音频片段 · ${formatDuration(duration)}`
+                    : '当前作品没有画面或声音素材'}
+                </span>
               </div>
             )}
 

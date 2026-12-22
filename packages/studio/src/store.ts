@@ -10,6 +10,7 @@ import type {
   Track,
 } from '@yingjian/platform';
 import {
+  activeVisualClip,
   assetById,
   clamp,
   createDefaultProject,
@@ -23,6 +24,7 @@ import {
   roundTime,
   roundToFrame,
   sanitizeProject,
+  visualClips,
 } from '@yingjian/platform';
 import { api, errorMessage } from './api';
 import {
@@ -37,7 +39,7 @@ import {
 export type Selection = { type: 'clip'; id: string } | { type: 'cue'; id: string } | null;
 export type InspectorTab = 'properties' | 'subtitles';
 export type ModalKind = 'asr' | 'export' | null;
-export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'unsaved' | 'error';
 export type ToastKind = 'info' | 'success' | 'error';
 
 export interface ToastState {
@@ -89,12 +91,16 @@ export interface EditorState {
   future: Project[];
   gestureBase: Project | null;
   saveStatus: SaveStatus;
+  dirty: boolean;
   lastSavedAt: number | null;
+  closePromptOpen: boolean;
   importing: boolean;
   importProgress: ImportProgress | null;
   recoveredFromBackup: boolean;
 
   init: (bootstrap: Bootstrap) => void;
+  saveCurrent: (options?: { silent?: boolean }) => Promise<boolean>;
+  setClosePromptOpen: (open: boolean) => void;
   setInitError: (message: string) => void;
   showToast: (message: string, kind?: ToastKind) => void;
   dismissToast: (id?: number) => void;
@@ -111,7 +117,6 @@ export interface EditorState {
   setSnap: (snap: boolean) => void;
   setMasterVolume: (volume: number) => void;
   toggleMasterMute: () => void;
-  setSaveStatus: (status: SaveStatus, savedAt?: number | null) => void;
   setImportProgress: (progress: ImportProgress | null) => void;
 
   editProject: (mutator: (project: Project) => void, options?: EditOptions) => void;
@@ -123,6 +128,7 @@ export interface EditorState {
 
   addAssetToTimeline: (assetId: string) => void;
   addAudioTrack: () => void;
+  removeAudioTrack: (trackId: string) => void;
   splitAtPlayhead: () => boolean;
   duplicateSelection: () => boolean;
   trimClipToPlayhead: (edge: 'start' | 'end') => boolean;
@@ -142,6 +148,7 @@ export interface EditorState {
 }
 
 const MAX_HISTORY = 120;
+let activeSave: Promise<boolean> | null = null;
 const MIN_CLIP_DURATION = 0.05;
 
 function nextAudioTrackName(project: Project): string {
@@ -208,6 +215,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       seekVersion,
       playing,
       inspectorTab,
+      dirty: true,
+      saveStatus: 'unsaved',
     });
   };
 
@@ -220,7 +229,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     const duration = getProjectDuration(draft);
     const playhead = Math.min(state.playhead, duration);
     const playing = duration <= 0.001 ? false : state.playing;
-    set({ project: draft, playhead, playing });
+    set({ project: draft, playhead, playing, dirty: true, saveStatus: 'unsaved' });
   };
 
   const applyImportedAssets = (result: ImportResult, silent = false): number => {
@@ -234,6 +243,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         project: next,
         past: [...state.past, state.project].slice(-MAX_HISTORY),
         future: [],
+        dirty: true,
+        saveStatus: 'unsaved',
       });
     }
     if (!silent) {
@@ -280,13 +291,17 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     future: [],
     gestureBase: null,
     saveStatus: 'idle',
+    dirty: false,
     lastSavedAt: null,
+    closePromptOpen: false,
     importing: false,
     importProgress: null,
     recoveredFromBackup: false,
 
     init: (bootstrap) => {
       const project = sanitizeProject(bootstrap.project);
+      const firstVisual = visualClips(project)[0];
+      const initialPlayhead = firstVisual && !activeVisualClip(project, 0) ? firstVisual.start : 0;
       set({
         project,
         ready: true,
@@ -297,7 +312,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         libraryPath: bootstrap.libraryPath,
         appVersion: bootstrap.version,
         selection: null,
-        playhead: 0,
+        playhead: initialPlayhead,
         playing: false,
         seekVersion: get().seekVersion + 1,
         past: [],
@@ -305,14 +320,52 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         gestureBase: null,
         inspectorTab: 'properties',
         modal: null,
+        dirty: false,
         saveStatus: 'saved',
         lastSavedAt: project.updatedAt,
+        closePromptOpen: false,
         recoveredFromBackup: Boolean(bootstrap.recoveredFromBackup),
       });
       if (bootstrap.recoveredFromBackup) {
         showToast('检测到损坏的项目文件，已备份并载入新的项目。', 'info');
       }
     },
+
+    saveCurrent: async (options) => {
+      const state = get();
+      if (!state.dirty && state.saveStatus !== 'error') return true;
+      if (activeSave) return activeSave;
+      const task = (async () => {
+        set({ saveStatus: 'saving' });
+        try {
+          // If edits keep arriving while a save is in flight, save the newest snapshot.
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            const snapshot = get().project;
+            const result = await api.saveProject(snapshot);
+            if (get().project === snapshot) {
+              set({ dirty: false, saveStatus: 'saved', lastSavedAt: result.savedAt });
+              if (!options?.silent) showToast('项目已保存', 'success');
+              return true;
+            }
+          }
+          set({ saveStatus: 'unsaved' });
+          showToast('项目在保存期间仍在变化，请再保存一次。', 'error');
+          return false;
+        } catch (error) {
+          set({ saveStatus: 'error' });
+          showToast(`保存失败：${errorMessage(error)}`, 'error');
+          return false;
+        }
+      })();
+      activeSave = task;
+      try {
+        return await task;
+      } finally {
+        activeSave = null;
+      }
+    },
+
+    setClosePromptOpen: (open) => set({ closePromptOpen: open }),
 
     setInitError: (message) => set({ initError: message, ready: true }),
 
@@ -375,7 +428,6 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     setSnap: (snap) => set({ snap }),
     setMasterVolume: (volume) => set({ masterVolume: clamp(volume, 0, 1), ...(volume > 0 ? { masterMuted: false } : {}) }),
     toggleMasterMute: () => set({ masterMuted: !get().masterMuted }),
-    setSaveStatus: (status, savedAt) => set({ saveStatus: status, ...(savedAt !== undefined ? { lastSavedAt: savedAt } : {}) }),
     setImportProgress: (progress) => set({ importProgress: progress }),
 
     editProject: (mutator, options) => commitEdit(mutator, options),
@@ -414,6 +466,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         seekVersion: state.seekVersion + 1,
         gestureBase: null,
         inspectorTab: selection?.type === 'cue' ? 'subtitles' : state.inspectorTab,
+        dirty: true,
+        saveStatus: 'unsaved',
       });
     },
     redo: () => {
@@ -434,6 +488,8 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         seekVersion: state.seekVersion + 1,
         gestureBase: null,
         inspectorTab: selection?.type === 'cue' ? 'subtitles' : state.inspectorTab,
+        dirty: true,
+        saveStatus: 'unsaved',
       });
     },
 
@@ -516,6 +572,25 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         insertBeforeSubtitles(draft, { id: makeId('track'), kind: 'audio', name });
       });
       showToast(`已新增音轨「${name}」`, 'success');
+    },
+
+    removeAudioTrack: (trackId) => {
+      const state = get();
+      const track = state.project.tracks.find((item) => item.id === trackId && item.kind === 'audio');
+      if (!track) return;
+      const clipCount = state.project.clips.filter((clip) => clip.trackId === trackId).length;
+      const selectedClipRemoved = state.selection?.type === 'clip'
+        && state.project.clips.some((clip) => clip.id === state.selection?.id && clip.trackId === trackId);
+      commitEdit((draft) => {
+        draft.clips = draft.clips.filter((clip) => clip.trackId !== trackId);
+        draft.tracks = draft.tracks.filter((item) => item.id !== trackId);
+      }, selectedClipRemoved ? { selection: null, pause: true } : { pause: state.playing && clipCount > 0 });
+      showToast(
+        clipCount > 0
+          ? `已删除音轨「${track.name}」及其 ${clipCount} 个片段，可撤销恢复`
+          : `已删除空音轨「${track.name}」，可撤销恢复`,
+        'success',
+      );
     },
 
     splitAtPlayhead: () => {
@@ -653,9 +728,21 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       if (!state.selection) return;
       const selection = state.selection;
       if (selection.type === 'clip') {
+        let removedTrackName: string | null = null;
         commitEdit((draft) => {
+          const target = draft.clips.find((clip) => clip.id === selection.id);
+          if (!target) return;
+          const track = draft.tracks.find((item) => item.id === target.trackId);
           draft.clips = draft.clips.filter((clip) => clip.id !== selection.id);
+          // Deleting the last clip of an audio track also removes that empty lane.
+          if (track?.kind === 'audio' && !draft.clips.some((clip) => clip.trackId === target.trackId)) {
+            removedTrackName = track.name;
+            draft.tracks = draft.tracks.filter((item) => item.id !== target.trackId);
+          }
         }, { selection: null });
+        if (removedTrackName) {
+          showToast(`已删除片段并移除空音轨「${removedTrackName}」，可撤销恢复`, 'success');
+        }
       } else {
         commitEdit((draft) => {
           draft.subtitles = draft.subtitles.filter((cue) => cue.id !== selection.id);

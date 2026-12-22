@@ -14,6 +14,7 @@ import {
   VolumeX,
   Captions,
   Minus,
+  X,
 } from 'lucide-react';
 import {
   useEffect,
@@ -218,6 +219,7 @@ export function Timeline() {
   const duplicateSelection = useEditorStore((state) => state.duplicateSelection);
   const removeSelection = useEditorStore((state) => state.removeSelection);
   const addAudioTrack = useEditorStore((state) => state.addAudioTrack);
+  const removeAudioTrack = useEditorStore((state) => state.removeAudioTrack);
   const undo = useEditorStore((state) => state.undo);
   const redo = useEditorStore((state) => state.redo);
   const showToast = useEditorStore((state) => state.showToast);
@@ -688,7 +690,17 @@ export function Timeline() {
             <div key={track.id} className={`tl-label ${trackHeightClass(track)} kind-${track.kind}`}>
               <span className="tl-label-icon">{trackIcon(track)}</span>
               <span className="tl-label-name">{track.name}</span>
-              {track.kind === 'audio' && <span className="tl-label-dot" data-color={audioTracks(project).findIndex((item) => item.id === track.id) % 3} />}
+              {track.kind === 'audio' && (
+                <button
+                  type="button"
+                  className="tl-label-remove"
+                  onClick={() => removeAudioTrack(track.id)}
+                  title={`删除音轨「${track.name}」`}
+                  aria-label={`删除音轨 ${track.name}`}
+                >
+                  <X size={12} />
+                </button>
+              )}
             </div>
           ))}
         </div>

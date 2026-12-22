@@ -35,11 +35,18 @@ const api: YingjianApi = {
   windowToggleMaximize: () => ipcRenderer.invoke('window:toggleMaximize'),
   windowClose: () => ipcRenderer.invoke('window:close'),
   isWindowMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+  notifyUiReady: () => ipcRenderer.invoke('app:uiReady'),
+  confirmClose: () => ipcRenderer.invoke('window:confirmClose'),
   pathForFile: (file: File) => webUtils.getPathForFile(file),
   onImportProgress: (callback) => subscribe<ImportProgress>('import:progress', callback),
   onAsrProgress: (callback) => subscribe<AsrProgress>('asr:progress', callback),
   onExportProgress: (callback) => subscribe<ExportProgress>('export:progress', callback),
   onWindowMaximized: (callback) => subscribe<boolean>('window:maximized', callback),
+  onCloseRequested: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('window:close-requested', listener);
+    return () => ipcRenderer.removeListener('window:close-requested', listener);
+  },
 };
 
 contextBridge.exposeInMainWorld('yingjian', api);

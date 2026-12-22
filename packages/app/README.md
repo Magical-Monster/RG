@@ -33,6 +33,7 @@ resources/app.asar         安装后的实际应用
 - **导出**：主画面按时间线切段并用颜色补留白后 `concat`，音频轨、视频原声按起点 `adelay` 后 `amix`；字幕用 `drawtext` 烧录；先输出到 `.studio-tmp/` 的临时文件，成功后由应用进程复制到用户选择的位置，失败/取消不污染目标文件。
 - **转写音频提取**：实现 `createTaskDir` / `extractSpeechAudio(project, mode, clipId, wav, workDir)`，整条时间线按剪辑+mix 提取，片段模式不延迟并把偏移返回给字幕包。
 - **Electron 主进程**：只信任成员 A 的 `StudioStore` 与 `YingjianApi` 契约；协议注册在 `app.whenReady()` 前由平台包完成。
+- **关闭保护**：窗口 `close` 事件在渲染层就绪后会被拦截并发送 `window:close-requested`；渲染层无未保存修改时调用 `window:confirmClose` 直接退出，有修改时先弹出保存确认。标题栏关闭按钮、Alt+F4、系统关闭共用此流程，避免绕过保存提示。
 
 ## 本地命令
 

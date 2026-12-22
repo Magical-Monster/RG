@@ -11,6 +11,7 @@ import { Timeline } from './components/Timeline';
 import { TitleBar } from './components/TitleBar';
 import { ToastHost } from './components/ToastHost';
 import { Transport } from './components/Transport';
+import { CloseConfirmModal } from './components/CloseConfirmModal';
 import { useEditorStore } from './store';
 
 function LoadingView() {
@@ -50,22 +51,35 @@ export function App() {
   const ready = useEditorStore((state) => state.ready);
   const initError = useEditorStore((state) => state.initError);
   const modal = useEditorStore((state) => state.modal);
-  const project = useEditorStore((state) => state.project);
   const [dragActive, setDragActive] = useState(false);
 
   useEffect(() => {
     let alive = true;
     const unsubscribe = api.onImportProgress((progress) => useEditorStore.getState().setImportProgress(progress));
+    const unsubscribeClose = api.onCloseRequested(() => {
+      const state = useEditorStore.getState();
+      if (state.closePromptOpen) return;
+      if (!state.ready || !state.dirty) {
+        void api.confirmClose();
+        return;
+      }
+      state.pause();
+      state.setClosePromptOpen(true);
+    });
     api.bootstrap()
       .then((bootstrap) => {
         if (alive) useEditorStore.getState().init(bootstrap);
       })
       .catch((error) => {
         if (alive) useEditorStore.getState().setInitError(errorMessage(error));
+      })
+      .finally(() => {
+        if (alive) void api.notifyUiReady();
       });
     return () => {
       alive = false;
       unsubscribe();
+      unsubscribeClose();
     };
   }, []);
 
@@ -73,11 +87,16 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const state = useEditorStore.getState();
-      if (!state.ready || state.modal) return;
-      const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
       const modifier = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
+      if (modifier && key === 's' && !event.altKey) {
+        event.preventDefault();
+        if (state.ready && !state.closePromptOpen) void state.saveCurrent();
+        return;
+      }
+      if (!state.ready || state.modal || state.closePromptOpen) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
       const fps = state.project.settings.fps;
       const duration = getProjectDuration(state.project);
       if (modifier && key === 'z') {
@@ -139,28 +158,6 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Debounced autosave: every project edit is persisted to the local project file.
-  useEffect(() => {
-    if (!ready) return;
-    const state = useEditorStore.getState();
-    state.setSaveStatus('saving');
-    const snapshot = state.project;
-    const timer = window.setTimeout(async () => {
-      try {
-        const result = await api.saveProject(snapshot);
-        const current = useEditorStore.getState();
-        if (current.project === snapshot) current.setSaveStatus('saved', result.savedAt);
-      } catch (error) {
-        const current = useEditorStore.getState();
-        if (current.project === snapshot) {
-          current.setSaveStatus('error');
-          current.showToast(`自动保存失败：${errorMessage(error)}`, 'error');
-        }
-      }
-    }, 420);
-    return () => window.clearTimeout(timer);
-  }, [ready, project]);
-
   const handleDrop = (event: React.DragEvent) => {
     if (!hasFiles(event)) return;
     event.preventDefault();
@@ -221,6 +218,8 @@ export function App() {
           {modal === 'export' && <ExportModal />}
         </>
       )}
+
+      <CloseConfirmModal />
 
       {dragActive && (
         <div className="dnd-overlay" aria-hidden="true">
