@@ -1,0 +1,28 @@
+{
+  "name": "@yingjian/captions",
+  "version": "2.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "映间剪辑台 · 成员 C（字幕与语音识别）：OpenCC 繁简转换、Whisper 封装、字幕解析/换行/长句切分。",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./node": {
+      "types": "./src/node.ts",
+      "default": "./src/node.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@yingjian/platform": "*",
+    "opencc-js": "^1.4.2"
+  }
+}

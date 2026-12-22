@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "forceConsistentCasingInFileNames": true,
+    "types": ["node"],
+    "paths": {
+      "@yingjian/platform": ["./packages/platform/src/index.ts"],
+      "@yingjian/platform/node": ["./packages/platform/src/node.ts"],
+      "@yingjian/captions": ["./packages/captions/src/index.ts"],
+      "@yingjian/captions/node": ["./packages/captions/src/node.ts"]
+    }
+  }
+}

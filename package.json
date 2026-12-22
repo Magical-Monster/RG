@@ -1,28 +1,22 @@
 {
-  "name": "yingjian-media",
-  "productName": "映间",
+  "name": "yingjian-workspace",
   "version": "2.0.0",
   "private": true,
-  "description": "映间剪辑台 — 本地优先的视频播放器与时间线剪辑器，支持本地 Whisper 自动字幕和 FFmpeg 导出。",
-  "main": "dist/main/index.cjs",
-  "author": "Yingjian Team",
   "license": "MIT",
+  "description": "映间剪辑台 · 四人分工 workspace：平台/播放器与剪辑/字幕/媒体引擎与集成四个独立包。",
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "dev": "npm run build && npm run package && npm run install-app && npm start",
-    "build": "npm run build:renderer && npm run build:main",
-    "build:renderer": "vite build",
-    "build:main": "node scripts/build-main.mjs",
-    "typecheck": "tsc --noEmit",
-    "package": "node scripts/package-app.mjs",
-    "install-app": "node scripts/install-app.mjs",
-    "start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/launch.ps1",
-    "test": "tsx --test tests/*.test.ts"
-  },
-  "dependencies": {
-    "lucide-react": "^1.94.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "zustand": "^5.1.0"
+    "build": "npm run build --workspace @yingjian/studio && npm run build:main --workspace @yingjian/app",
+    "build:renderer": "npm run build --workspace @yingjian/studio",
+    "build:main": "npm run build:main --workspace @yingjian/app",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "package": "npm run package --workspace @yingjian/app",
+    "install-app": "npm run install-app --workspace @yingjian/app",
+    "start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/launch.ps1"
   },
   "devDependencies": {
     "@electron/asar": "^4.3.4",

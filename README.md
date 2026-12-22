@@ -4,6 +4,8 @@
 
 它参考 Remotion Studio 的创作流程：先定义 **Composition**（画幅、帧率、背景、字幕样式），在时间线上排列片段，实时预览合成结果，最后执行一次「渲染」得到 MP4。与 Remotion 不同，本应用是可视化时间线编辑器，不要求在界面里编写 React/TSX 代码。
 
+项目按**四人分工**拆成四个 npm workspace 包：`packages/platform`（A：平台与数据契约）、`packages/studio`（B：播放器与剪辑界面）、`packages/captions`（C：字幕与语音识别）、`packages/app`（D：媒体引擎、渲染与集成）。每个包都有独立的 README、类型检查和测试入口，详见 [TEAM.md](TEAM.md)。
+
 ![字幕生成后的剪辑台](docs/screenshots/04-subtitles.png)
 
 ## 功能
@@ -21,6 +23,7 @@
   - 本地 Whisper（whisper.cpp + `ggml-small-q5_1` 模型），音频不离开本机；
   - 识别整条时间线（遵循当前剪切、变速、静音与混音）或仅当前选中片段（字幕自动偏移到片段时间线位置）；
   - 自动检测语言，或手动选择中文、英文、日文、韩文等 8 种语言/自动检测；
+  - 中文结果统一转为简体中文（OpenCC 繁转简；自动检测到中文或手动选择中文均生效），英文、日文、韩文等保持原文；
   - 自动过滤 `(音乐)` 一类非语音段、按长度切分长句、规范中文标点；
   - 字幕轨可在时间线上拖动/修剪，右侧面板可逐条编辑文字与起止时间，带重叠校验；
   - 支持导入/导出 SRT、VTT；字幕字号、底部位置、底框透明度/颜色、文字颜色可调，并同步应用到导出烧录。
@@ -151,43 +154,49 @@
 源码结构：
 
 ```text
-src/
-  main/
-    index.ts      Electron 主进程、窗口、协议、IPC
-    store.ts      项目原子读写、素材注册表
-    media.ts      FFmpeg 探测/缩略图/波形、导出滤镜图、音频提取
-    asr.ts        whisper.cpp 封装、进度/错误、字幕后处理
-  preload/index.ts  contextBridge API
-  shared/
-    types.ts      跨进程类型
-    timeline.ts   时间线/字幕/文本工具与默认项目
-    asr.ts        语言选项
-  renderer/
-    App.tsx       布局、快捷键、拖入导入、自动保存
-    store.ts      Zustand 编辑器状态、历史、动作
-    timelineOps.ts 片段排布/吸附/轨道计算
-    components/   标题栏、素材库、预览、时间线、检查器、字幕面板、对话框
-    styles.css
-vendor/             whisper.cpp 运行库；FFmpeg 与 Whisper 模型需从 Release 获取（见 vendor/README.md）
-resources/
-  app.asar              已安装的新版本
-  app.asar.yingjian-original  原始「映间」播放器备份
-  demo-library/         示例素材
-scripts/             构建、打包、安装、启动脚本
-tests/               单元测试
-docs/                截图、示例产物
+packages/
+  platform/  @yingjian/platform  （成员 A：平台基础与数据契约）
+    src/ types.ts, timeline.ts, store.ts, media-types.ts, protocol.ts, preload.ts, index.ts, node.ts
+    tests/timeline.test.ts
+  captions/  @yingjian/captions  （成员 C：字幕与语音识别）
+    src/ subtitle-text.ts, simplify.ts, finalize.ts, asr.ts, languages.ts, index.ts, node.ts
+    tests/subtitles.test.ts
+  studio/    @yingjian/studio    （成员 B：播放器与剪辑界面）
+    src/ App.tsx, store.ts, timelineOps.ts, components/, styles.css, main.tsx, index.html
+    vite.config.mts
+    tests/timelineOps.test.ts
+  app/       @yingjian/app       （成员 D：媒体引擎、渲染与集成）
+    src/ main.ts, media.ts
+    scripts/ build-main.mjs, package-app.mjs, install-app.mjs
+
+dist/                        仓库根构建产物（不提交）
+build/                       asar 暂存与输出
+resources/                   demo-library、安装后的 app.asar、原应用备份
+scripts/                     launch.ps1、restart.ps1（测试用重启脚本）
+vendor/                      whisper.cpp 运行库；FFmpeg 与 Whisper 模型按 Release 说明获取
+docs/                        截图、示例成片、项目快照
+TEAM.md                      四人职责、依赖边界、分支与合并流程
 ```
 
-常用命令：
+每个成员都可以独立执行自己包的命令：
 
 ```powershell
-npm run build           # Vite 构建渲染层 + esbuild 打包 main/preload
+npm run typecheck --workspace @yingjian/<包名>
+npm test --workspace @yingjian/<包名>         # 当前 A/B/C 包有单元测试
+npm run build --workspace @yingjian/studio    # 成员 B
+npm run build:main --workspace @yingjian/app  # 成员 D
+```
+
+根目录常用命令：
+
+```powershell
+npm run typecheck       # 四个 workspace 包类型检查
+npm test                # 所有带 test 脚本的工作区包（当前 27 项）
+npm run build           # studio 渲染层 + app 主进程/preload
 npm run package         # 生成 build/yingjian-studio.asar
 npm run install-app     # 关闭应用后，替换 resources/app.asar（首次会备份原件）
 npm start               # 启动已安装的 app.asar
 npm run dev             # build → package → install-app → start
-npm run typecheck
-npm test                # 单元测试（tsx + node:test）
 ```
 
 注意：
@@ -206,16 +215,24 @@ npm test                # 单元测试（tsx + node:test）
 
 ## 自动化测试与验收
 
-单元测试（17 项）覆盖：SRT/VTT 解析与序列化、中文标点规范化、字幕去重叠/长句切分、文本换行、时间码、默认项目/数据清洗、片段排布/吸附/轨道计算。
+单元测试共 **27 项**，由各包的测试脚本分别执行：
+
+- `@yingjian/platform`（8 项）：默认项目独立性、数据清洗、字幕去重叠与时长上界、项目时长、轨道过滤、cue 活跃判断、时间码。
+- `@yingjian/captions`（12 项）：SRT/VTT 解析与序列化、中文标点规范化、长句切分、文本换行、OpenCC 繁转简、按语言决定是否转换、`finalizeAsrSrt` 对自动检测中文/日文/无检测语言/片段偏移的处理。
+- `@yingjian/studio`（7 项）：片段排布、自由区间、吸附、cue 邻居、轨道排序。
 
 ```powershell
-npm test
+npm test                    # 根目录执行时遍历所有 workspace 包的 test 脚本
+npm test --workspace @yingjian/captions   # 只跑某个包
 ```
 
 在真实 Electron 进程中做过的验收（通过 remote debugging + Playwright，隔离的 `YINGJIAN_USER_DATA`）：
 
 - 空白首启 → 导入 22 个示例素材 → 生成示例作品（1 个视频 + 1 个旁白音轨）。
-- 点击「自动字幕」选择中文：约 4.7 秒生成 3 条字幕：`欢迎来到本地剪辑台。`、`把喜欢的画面留在本地，剪成自己的故事。`、`这里支持时间线剪辑，也可以为声音自动添加字幕。`
+- 重构后重新验收自动字幕：
+  - **自动检测模式**（~6.9 秒）：生成的 3 条字幕全部为简体中文，例如 `欢迎来到本地剪辑台，把喜欢的画面留在本地，`、`剪成自己的故事。`、`这里支持时间线剪辑，也可以为声音自动添加字幕。`
+  - **中文（普通话）模式**（~4.0 秒）：生成 3 条简体字幕：`欢迎来到本地剪辑台。`、`把喜欢的画面留在本地，剪成自己的故事。`、`这里支持时间线剪辑，也可以为声音自动添加字幕。`
+  - 两次结果均不含常见繁体字（歡/這/裡/為/聲/動/輯/臺/時/線 等）；关闭重开后的导出成片与 [docs/demo/yingjian-demo.mp4](docs/demo/yingjian-demo.mp4) 一致。
 - 播放/暂停：时间码推进、视频元素与旁白音频同时播放。
 - 分割 → 撤销 → 重做 → 撤销；复制 → 删除；拖动移动 + 撤销；拖动修剪 + 撤销；2× 变速 + 撤销。
 - 字幕文字修改与预览同步、时间编辑、重叠拒绝、工具栏撤销；SRT/VTT 导出；SRT 导入替换与撤销。
@@ -247,6 +264,7 @@ npm test
 - FFmpeg/FFprobe：GPL v3 构建（含 libx264/libx265 等），来源和校验值见 [vendor/README.md](vendor/README.md)。
 - whisper.cpp：MIT。
 - Whisper 权重（`ggml-small-q5_1.bin`）：MIT。
+- opencc-js（繁转简）：MIT AND Apache-2.0。
 - Electron 运行时：沿用当前项目已有的 `YingjianCore.exe`（Electron 45.8.2），未打包新的 Electron 二进制。
 
 示例成片：[docs/demo/yingjian-demo.mp4](docs/demo/yingjian-demo.mp4)（H.264 + AAC，1920×1080，30 fps，16 秒，带烧录字幕）。

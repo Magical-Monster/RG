@@ -1,0 +1,22 @@
+{
+  "name": "@yingjian/studio",
+  "version": "2.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "映间剪辑台 · 成员 B（播放器与剪辑界面）：React 渲染层、播放器、时间线、属性检查器与字幕/导出对话框。",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --config vite.config.mts",
+    "build": "vite build --config vite.config.mts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@yingjian/captions": "*",
+    "@yingjian/platform": "*",
+    "lucide-react": "^1.94.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.0"
+  }
+}

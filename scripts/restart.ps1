@@ -20,23 +20,15 @@ Get-Process -Name YingjianCore -ErrorAction SilentlyContinue |
   ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Milliseconds 500
 
-if (-not $NoBuild) {
-  Push-Location $root
-  try {
-    & node (Join-Path $root 'node_modules\vite\bin\vite.js') build
-    if ($LASTEXITCODE -ne 0) { throw 'Renderer build failed' }
-    & node (Join-Path $root 'scripts\build-main.mjs')
-    if ($LASTEXITCODE -ne 0) { throw 'Main build failed' }
-  } finally {
-    Pop-Location
-  }
-}
-
 Push-Location $root
 try {
-  & node (Join-Path $root 'scripts\package-app.mjs')
+  if (-not $NoBuild) {
+    & npm run build
+    if ($LASTEXITCODE -ne 0) { throw 'Workspace build failed' }
+  }
+  & npm run package
   if ($LASTEXITCODE -ne 0) { throw 'app.asar packaging failed' }
-  & node (Join-Path $root 'scripts\install-app.mjs')
+  & npm run install-app
   if ($LASTEXITCODE -ne 0) { throw 'app.asar install failed' }
 } finally {
   Pop-Location

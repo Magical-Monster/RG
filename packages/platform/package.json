@@ -1,0 +1,31 @@
+{
+  "name": "@yingjian/platform",
+  "version": "2.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "映间剪辑台 · 成员 A（平台基础与数据契约）：项目模型、时间线纯函数、持久化、媒体协议与 preload。",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./node": {
+      "types": "./src/node.ts",
+      "default": "./src/node.ts"
+    },
+    "./preload": {
+      "types": "./src/preload.ts",
+      "default": "./src/preload.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "electron": "^45.8.2"
+  }
+}

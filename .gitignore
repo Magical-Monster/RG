@@ -2,7 +2,8 @@ node_modules/
 dist/
 build/
 .studio-tmp/
-.e2e-user-data/
+.e2e-*/
+.tmp-*/
 .e2e-app.log
 .e2e-app.err
 _inspect/

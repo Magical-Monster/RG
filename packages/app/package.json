@@ -1,0 +1,23 @@
+{
+  "name": "@yingjian/app",
+  "productName": "映间",
+  "version": "2.0.0",
+  "private": true,
+  "description": "映间剪辑台 · 成员 D（媒体引擎、成片渲染与工程集成）：FFmpeg 导入/导出引擎、Electron 主进程与构建打包脚本。",
+  "author": "Yingjian Team",
+  "license": "MIT",
+  "scripts": {
+    "build:main": "node scripts/build-main.mjs",
+    "package": "node scripts/package-app.mjs",
+    "install-app": "node scripts/install-app.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@yingjian/captions": "*",
+    "@yingjian/platform": "*"
+  },
+  "devDependencies": {
+    "@electron/asar": "^4.3.4",
+    "esbuild": "^0.28.2"
+  }
+}
