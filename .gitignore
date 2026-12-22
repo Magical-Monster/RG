@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+.studio-tmp/
+.e2e-user-data/
+.e2e-app.log
+.e2e-app.err
+_inspect/
+_asr-test/
+_baseline-*.png
+resources/app.asar.yingjian-original
+
+# 本地运行时依赖与模型（体积大，改用 Releases/下载脚本分发）
+YingjianCore.exe
+vendor/bin/*.exe
+vendor/whisper/models/*.bin
