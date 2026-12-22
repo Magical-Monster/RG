@@ -35,7 +35,18 @@
 
 ## 快速开始
 
-当前工作区中已经安装好最新 `resources/app.asar`，可以直接运行：
+如果你是从 GitHub 克隆的仓库，请先补齐运行时文件（Electron 运行时、FFmpeg/FFprobe、Whisper 模型因体积过大不随 Git 分发）：
+
+| Release 附件 | 放置路径 |
+| --- | --- |
+| `YingjianCore.exe` | 仓库根目录 `YingjianCore.exe` |
+| `ffmpeg.exe` | `vendor/bin/ffmpeg.exe` |
+| `ffprobe.exe` | `vendor/bin/ffprobe.exe` |
+| `ggml-small-q5_1.bin` | `vendor/whisper/models/ggml-small-q5_1.bin` |
+
+下载地址：[Releases · v2.0.0](https://github.com/Magical-Monster/RG/releases/tag/v2.0.0)；校验值与来源见 Release 说明和 [vendor/README.md](vendor/README.md)。这些文件已加入 `.gitignore`，不会被再次提交。
+
+文件就绪后（仓库中已包含最新 `resources/app.asar`），即可运行：
 
 1. 双击 **`Start Yingjian Studio.bat`**（推荐；会清除当前环境中的 `ELECTRON_RUN_AS_NODE` 后启动 `YingjianCore.exe`）。
 2. 或双击 **`Yingjian.exe`**。
@@ -157,7 +168,7 @@ src/
     timelineOps.ts 片段排布/吸附/轨道计算
     components/   标题栏、素材库、预览、时间线、检查器、字幕面板、对话框
     styles.css
-vendor/             FFmpeg、whisper.cpp、模型（见 vendor/README.md）
+vendor/             whisper.cpp 运行库；FFmpeg 与 Whisper 模型需从 Release 获取（见 vendor/README.md）
 resources/
   app.asar              已安装的新版本
   app.asar.yingjian-original  原始「映间」播放器备份

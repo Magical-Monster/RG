@@ -1,6 +1,6 @@
 # 本地媒体工具链（vendor）
 
-这个目录随应用一起分发，应用运行时不联网下载任何工具或模型。
+应用运行时不联网下载任何工具或模型。`vendor/bin/*.exe`、`vendor/whisper/models/*.bin` 等大文件因 GitHub 单文件大小限制不随 Git 仓库分发，请从 [v2.0.0 Release](https://github.com/Magical-Monster/RG/releases/tag/v2.0.0) 下载后按本文所列路径放置；小体积的 whisper.cpp 运行库仍在仓库中。
 
 ## FFmpeg / FFprobe
 
