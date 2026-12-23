@@ -4,9 +4,6 @@
 
 它参考 Remotion Studio 的创作流程：先定义 **Composition**（画幅、帧率、背景、字幕样式），在时间线上排列片段，实时预览合成结果，最后执行一次「渲染」得到 MP4。与 Remotion 不同，本应用是可视化时间线编辑器，不要求在界面里编写 React/TSX 代码。
 
-
-![字幕生成后的剪辑台](docs/screenshots/04-subtitles.png)
-
 ## 功能
 
 - **本地素材库**：导入视频、音频、图片或整个文件夹；自动读取时长/分辨率、生成缩略图与波形；支持点击添加、拖拽文件进窗口；内置 4 段视频、4 段音频、14 张漫画页与清晰的示例旁白。
@@ -32,8 +29,6 @@
   - 先渲染到应用本地临时目录，成功后才复制到用户选择的位置；取消或失败不会留下半成品，也不会破坏已有目标文件；
   - 进度事件、取消渲染、完成后播放成片/打开所在文件夹。
 - **项目持久化与关闭保护**：显式保存（标题栏「保存」或 `Ctrl/⌘ + S`），原子写入；有未保存修改时关闭应用会弹出“保存并退出 / 不保存 / 取消”的确认框；损坏的项目文件会备份并重置，不阻塞启动。
-
-![示例作品](docs/screenshots/02-sample-project.png)
 
 ## 快速开始
 
@@ -67,20 +62,6 @@
 也可以点击素材卡片自行添加素材；添加音频时，如果当前播放头的音频轨已被占用，会自动新建音频轨（最多 3 条）。
 
 > 环境变量提示：本会话环境默认带有 `ELECTRON_RUN_AS_NODE=1`，它会让 Electron 以 Node 模式启动并立即退出。`Start Yingjian Studio.bat`、`npm start` 和 `scripts/restart.ps1` 都会清除它；如果手动启动 `YingjianCore.exe`，请先清空该变量。
-
-## 界面截图
-
-| 空白项目 | 自动字幕对话框 |
-| --- | --- |
-| ![空白项目](docs/screenshots/01-empty.png) | ![自动字幕](docs/screenshots/03-asr-modal.png) |
-| 字幕生成与编辑 | 时间线分割与片段属性 |
-| ![字幕](docs/screenshots/04-subtitles.png) | ![剪辑](docs/screenshots/07-editing.png) |
-| 导出设置 | 渲染完成 |
-| ![导出](docs/screenshots/05-export-settings.png) | ![完成](docs/screenshots/06-export-done.png) |
-| 关闭前保存确认 | 首个画面自动定位与音轨删除 |
-| ![保存确认](docs/screenshots/09-save-prompt.png) | ![自动定位](docs/screenshots/10-offset-preview.png) |
-
-更小窗口（1120×720）下的自适应布局见 [08-compact.png](docs/screenshots/08-compact.png)。
 
 ## 操作提示
 
@@ -150,7 +131,7 @@
 - 保存：编辑后标题栏显示“未保存”，点击「保存」或按 `Ctrl/⌘ + S` 写入 `project.json`；有未保存修改时关闭应用会先询问是否保存。
 - 内部渲染/识别临时文件：应用根目录 `.studio-tmp/`，按任务创建子目录，结束后清理。这一策略避免了某些受限环境下 FFmpeg 无法写入系统 `TEMP` 的问题。
 - 项目通过**绝对路径**引用素材文件；移动或删除原始素材后，需要重新导入。
-- 生成的成片在用户选择的位置；示例验收成片见 [docs/demo/yingjian-demo.mp4](docs/demo/yingjian-demo.mp4)。
+- 生成的成片在用户选择的位置。
 
 ## 从源码构建 / 开发
 
@@ -177,7 +158,6 @@ build/                       asar 暂存与输出
 resources/                   demo-library、安装后的 app.asar、原应用备份
 scripts/                     launch.ps1、restart.ps1（测试用重启脚本）
 vendor/                      whisper.cpp 运行库；FFmpeg 与 Whisper 模型按 Release 说明获取
-docs/                        截图、示例成片、项目快照
 TEAM.md                      四人职责、依赖边界、分支与合并流程
 ```
 
@@ -235,7 +215,7 @@ npm test --workspace @yingjian/captions   # 只跑某个包
 - 重构后重新验收自动字幕：
   - **自动检测模式**（~6.9 秒）：生成的 3 条字幕全部为简体中文，例如 `欢迎来到本地剪辑台，把喜欢的画面留在本地，`、`剪成自己的故事。`、`这里支持时间线剪辑，也可以为声音自动添加字幕。`
   - **中文（普通话）模式**（~4.0 秒）：生成 3 条简体字幕：`欢迎来到本地剪辑台。`、`把喜欢的画面留在本地，剪成自己的故事。`、`这里支持时间线剪辑，也可以为声音自动添加字幕。`
-  - 两次结果均不含常见繁体字（歡/這/裡/為/聲/動/輯/臺/時/線 等）；关闭重开后的导出成片与 [docs/demo/yingjian-demo.mp4](docs/demo/yingjian-demo.mp4) 一致。
+  - 两次结果均不含常见繁体字（歡/這/裡/為/聲/動/輯/臺/時/線 等）。
 - 播放/暂停：时间码推进、视频元素与旁白音频同时播放。
 - 分割 → 撤销 → 重做 → 撤销；复制 → 删除；拖动移动 + 撤销；拖动修剪 + 撤销；2× 变速 + 撤销。
 - 字幕文字修改与预览同步、时间编辑、重叠拒绝、工具栏撤销；SRT/VTT 导出；SRT 导入替换与撤销。
@@ -275,7 +255,3 @@ npm test --workspace @yingjian/captions   # 只跑某个包
 - Whisper 权重（`ggml-small-q5_1.bin`）：MIT。
 - opencc-js（繁转简）：MIT AND Apache-2.0。
 - Electron 运行时：沿用当前项目已有的 `YingjianCore.exe`（Electron 45.8.2），未打包新的 Electron 二进制。
-
-示例成片：[docs/demo/yingjian-demo.mp4](docs/demo/yingjian-demo.mp4)（H.264 + AAC，1920×1080，30 fps，16 秒，带烧录字幕）。
-
-示例项目快照：[docs/demo/demo-project.json](docs/demo/demo-project.json)。

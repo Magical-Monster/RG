@@ -15,3 +15,6 @@ resources/app.asar.yingjian-original
 YingjianCore.exe
 vendor/bin/*.exe
 vendor/whisper/models/*.bin
+
+# 本地文档资料（截图、示例成片、答辩材料等），不随仓库分发
+docs/

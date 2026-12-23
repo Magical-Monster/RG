@@ -128,5 +128,5 @@ npm start               # 启动已安装应用
 - 自己包的 `npm run typecheck -w @yingjian/<包>` 和 `npm test -w @yingjian/<包>` 通过；
 - 渲染层构建（B）或主进程构建（D）通过；
 - 不引入越过包边界的 `../` 相对路径 import；
-- 自动化测试件与验收记录（E2E 或截图/成片）随 PR 更新；
+- 自动化测试件随 PR 更新；验收截图/成片仅本地留存，不进仓库；
 - 最终集成：`npm run typecheck`、`npm test`、`npm run build`、重新打包安装，并实际启动验证 ASR（自动检测+中文）、字幕编辑、导出 MP4、关闭确认、音轨删除和含前导空档项目的重开预览。
