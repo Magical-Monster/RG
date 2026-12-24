@@ -3,6 +3,13 @@ import { clamp, clipEnd, roundToFrame } from '@yingjian/platform';
 
 const EPS = 1e-6;
 
+/** Total video tracks including the main track. */
+export const MAX_VIDEO_TRACKS = 4;
+/** Total audio tracks. */
+export const MAX_AUDIO_TRACKS = 5;
+/** Default duration for image clips dropped/added to the timeline (seconds). */
+export const DEFAULT_IMAGE_CLIP_DURATION = 5;
+
 export interface FreeRange {
   start: number;
   end: number;
@@ -66,6 +73,69 @@ export function firstFreeStartAfter(
   }
   const last = ranges[ranges.length - 1];
   return Math.max(from, last?.start ?? from);
+}
+
+/** Clip on the same track that a dragged clip is dropped onto (requires enough overlap). */
+export function findDropTargetClip(
+  clips: Clip[],
+  trackId: string,
+  excludeId: string | undefined,
+  start: number,
+  duration: number,
+): Clip | undefined {
+  const end = start + duration;
+  let best: { clip: Clip; overlap: number } | undefined;
+  for (const clip of clipsOnTrack(clips, trackId, excludeId)) {
+    const overlap = Math.min(end, clip.start + clip.duration) - Math.max(start, clip.start);
+    if (overlap <= EPS) continue;
+    if (overlap + EPS < Math.min(duration, clip.duration) * 0.5) continue;
+    if (!best || overlap > best.overlap + EPS) best = { clip, overlap };
+  }
+  return best?.clip;
+}
+
+export interface ClipStartChange {
+  id: string;
+  start: number;
+}
+
+/**
+ * Swaps the start times of two clips on a track, then pushes later clips forward
+ * (keeping their order) so no clip overlaps another.
+ */
+export function resolveSwapDrop(
+  clips: Clip[],
+  trackId: string,
+  draggedId: string,
+  targetId: string,
+): ClipStartChange[] {
+  if (draggedId === targetId) return [];
+  const originals = new Map<string, number>();
+  const trackClips: Clip[] = [];
+  for (const clip of clips) {
+    if (clip.trackId !== trackId) continue;
+    originals.set(clip.id, clip.start);
+    trackClips.push({ ...clip });
+  }
+  const dragged = trackClips.find((clip) => clip.id === draggedId);
+  const target = trackClips.find((clip) => clip.id === targetId);
+  if (!dragged || !target) return [];
+  const draggedStart = dragged.start;
+  dragged.start = target.start;
+  target.start = draggedStart;
+  const sorted = [...trackClips].sort(
+    (a, b) => a.start - b.start || a.duration - b.duration || a.id.localeCompare(b.id),
+  );
+  let previousEnd = -Infinity;
+  for (const clip of sorted) {
+    if (Number.isFinite(previousEnd) && clip.start < previousEnd - EPS) {
+      clip.start = previousEnd;
+    }
+    previousEnd = Math.max(previousEnd, clip.start) + clip.duration;
+  }
+  return sorted
+    .filter((clip) => Math.abs(clip.start - (originals.get(clip.id) ?? 0)) > 1e-6)
+    .map((clip) => ({ id: clip.id, start: clip.start }));
 }
 
 export function hasOverlapAt(project: Project, trackId: string, start: number, duration: number, excludeId?: string): boolean {

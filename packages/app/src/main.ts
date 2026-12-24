@@ -346,7 +346,7 @@ function createWindow(): void {
     show: false,
     frame: false,
     title: '映间剪辑台',
-    backgroundColor: '#0d0d0c',
+    backgroundColor: '#f2f7fd',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'),
@@ -393,7 +393,7 @@ async function bootstrap(): Promise<void> {
   await app.whenReady();
   try {
     Menu.setApplicationMenu(null);
-    nativeTheme.themeSource = 'dark';
+    nativeTheme.themeSource = 'light';
     demoDir = resolveDemoDir();
     const vendorDir = resolveVendorDir();
     store = new StudioStore(app.getPath('userData'));

@@ -219,8 +219,15 @@ export function trackById(project: Project, trackId: string): Track | undefined 
   return project.tracks.find((t) => t.id === trackId);
 }
 
+export function videoTracks(project: Project): Track[] {
+  return project.tracks.filter((t) => t.kind === 'video');
+}
+
+/** The default main video track; overlay tracks may be listed before it in project.tracks (top to bottom). */
 export function primaryVideoTrack(project: Project): Track {
-  return project.tracks.find((t) => t.kind === 'video') ?? { id: DEFAULT_VIDEO_TRACK_ID, kind: 'video', name: '主画面' };
+  return project.tracks.find((t) => t.kind === 'video' && t.id === DEFAULT_VIDEO_TRACK_ID)
+    ?? project.tracks.find((t) => t.kind === 'video')
+    ?? { id: DEFAULT_VIDEO_TRACK_ID, kind: 'video', name: '主画面' };
 }
 
 export function visualClips(project: Project): Clip[] {
@@ -231,8 +238,69 @@ export function visualClips(project: Project): Clip[] {
     .sort((a, b) => a.start - b.start);
 }
 
+/** Topmost active visual clip at `time` (video tracks are ordered top to bottom in project.tracks). */
 export function activeVisualClip(project: Project, time: number): Clip | undefined {
-  return visualClips(project).find((c) => time >= c.start - 1e-6 && time < c.start + c.duration - 1e-6);
+  const visualAssetIds = new Set(project.assets.filter((a) => a.kind === 'video' || a.kind === 'image').map((a) => a.id));
+  for (const track of videoTracks(project)) {
+    const active = project.clips.find(
+      (c) =>
+        c.trackId === track.id
+        && visualAssetIds.has(c.assetId)
+        && time >= c.start - 1e-6
+        && time < c.start + c.duration - 1e-6,
+    );
+    if (active) return active;
+  }
+  return undefined;
+}
+
+export interface VisibleVisualSegment {
+  clipId: string | null;
+  start: number;
+  end: number;
+}
+
+/**
+ * Flattens multiple video tracks into what the viewer actually sees: the topmost
+ * active clip wins, gaps become `clipId: null`. Segments are contiguous from 0
+ * to the last visual clip end and merge adjacent intervals with the same clip.
+ */
+export function visibleVisualSegments(project: Project): VisibleVisualSegment[] {
+  const tracks = videoTracks(project);
+  const videoIds = new Set(tracks.map((t) => t.id));
+  const visualAssetIds = new Set(project.assets.filter((a) => a.kind === 'video' || a.kind === 'image').map((a) => a.id));
+  const clips = project.clips.filter((c) => videoIds.has(c.trackId) && visualAssetIds.has(c.assetId));
+  if (clips.length === 0) return [];
+  const points = new Set<number>([0]);
+  for (const clip of clips) {
+    points.add(roundTime(clip.start));
+    points.add(roundTime(clip.start + clip.duration));
+  }
+  const bounds = [...points].filter((p) => p >= 0).sort((a, b) => a - b);
+  const segments: VisibleVisualSegment[] = [];
+  for (let i = 0; i < bounds.length - 1; i += 1) {
+    const start = bounds[i];
+    const end = bounds[i + 1];
+    if (end - start <= 1e-6) continue;
+    const mid = (start + end) / 2;
+    let winnerId: string | null = null;
+    for (const track of tracks) {
+      const active = clips.find(
+        (c) => c.trackId === track.id && mid >= c.start - 1e-6 && mid < c.start + c.duration - 1e-6,
+      );
+      if (active) {
+        winnerId = active.id;
+        break;
+      }
+    }
+    const last = segments[segments.length - 1];
+    if (last && last.clipId === winnerId && Math.abs(last.end - start) <= 1e-6) {
+      last.end = end;
+    } else {
+      segments.push({ clipId: winnerId, start, end });
+    }
+  }
+  return segments;
 }
 
 export function audioClips(project: Project): Clip[] {

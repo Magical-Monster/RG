@@ -22,7 +22,7 @@ import {
   normalizeCues,
   roundTime,
   sanitizeProject,
-  visualClips,
+  visibleVisualSegments,
 } from '@yingjian/platform';
 import { wrapCaptionLines } from '@yingjian/captions';
 import type { StudioStore } from '@yingjian/platform/node';
@@ -505,29 +505,35 @@ export class MediaService {
     };
 
     const videoTrackIds = new Set(project.tracks.filter((t) => t.kind === 'video').map((t) => t.id));
-    const visualIds = new Set(project.assets.filter((a) => a.kind === 'video' || a.kind === 'image').map((a) => a.id));
-    const visuals = visualClips(project).filter((clip) => videoTrackIds.has(clip.trackId) && visualIds.has(clip.assetId));
     const segmentLabels: string[] = [];
     let segmentCount = 0;
-    let cursor = 0;
-    const clipInputMap = new Map<string, number>();
+    let coveredEnd = 0;
+    const segments = visibleVisualSegments(project);
 
-    for (const clip of visuals) {
+    for (const segment of segments) {
+      const segmentDuration = segment.end - segment.start;
+      if (segmentDuration <= 0.001) continue;
+      if (!segment.clipId) {
+        addColorGap(segmentDuration);
+        coveredEnd = Math.max(coveredEnd, segment.end);
+        continue;
+      }
+      const clip = project.clips.find((item) => item.id === segment.clipId);
+      if (!clip) continue;
       const asset = assetById(project, clip.assetId);
       if (!asset) throw new Error('片段引用的素材不存在，请重新导入。');
       if (!existsSync(asset.path)) throw new Error(`找不到素材文件：${asset.name}`);
-      if (clip.start < cursor - 0.02) throw new Error('主画面轨存在重叠片段，请先调整时间线。');
-      if (clip.start - cursor > 0.001) addColorGap(clip.start - cursor);
-      const sourceDuration = clip.duration * clip.speed;
+      const offsetInClip = Math.max(0, segment.start - clip.start);
+      const sourceOffset = asset.kind === 'video' ? clip.sourceStart + offsetInClip * clip.speed : 0;
+      const sourceDuration = segmentDuration * clip.speed;
       let idx: number;
       if (asset.kind === 'video') {
-        idx = addInput(['-ss', num(clip.sourceStart), '-t', num(sourceDuration), '-i', asset.path]);
+        idx = addInput(['-ss', num(sourceOffset), '-t', num(sourceDuration), '-i', asset.path]);
       } else {
-        idx = addInput(['-loop', '1', '-framerate', String(fps), '-t', num(clip.duration), '-i', asset.path]);
+        idx = addInput(['-loop', '1', '-framerate', String(fps), '-t', num(segmentDuration), '-i', asset.path]);
       }
-      clipInputMap.set(clip.id, idx);
       const chain: string[] = [];
-      chain.push(`trim=duration=${num(asset.kind === 'video' ? sourceDuration : clip.duration)}`);
+      chain.push(`trim=duration=${num(asset.kind === 'video' ? sourceDuration : segmentDuration)}`);
       chain.push(clip.speed !== 1 ? `setpts=(PTS-STARTPTS)/${num(clip.speed)}` : 'setpts=PTS-STARTPTS');
       chain.push(`fps=${fps}`);
       if (clip.fit === 'cover') {
@@ -538,12 +544,17 @@ export class MediaService {
         chain.push(`pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${background}`);
       }
       chain.push('setsar=1', 'format=yuv420p');
-      filters.push(`[${idx}:v]${chain.join(',')}[seg${segmentCount++}]`);
-      segmentLabels.push(`seg${segmentCount - 1}`);
-      cursor = clip.start + clip.duration;
+      const label = `seg${segmentCount++}`;
+      filters.push(`[${idx}:v]${chain.join(',')}[${label}]`);
+      segmentLabels.push(label);
+      coveredEnd = Math.max(coveredEnd, segment.end);
     }
 
-    if (total - cursor > 0.001) addColorGap(total - cursor);
+    if (segmentLabels.length === 0) {
+      addColorGap(Math.max(0.04, total));
+    } else if (total - coveredEnd > 0.001) {
+      addColorGap(total - coveredEnd);
+    }
     if (segmentLabels.length === 1) {
       filters.push(`[${segmentLabels[0]}]null[vcat]`);
     } else {
@@ -564,13 +575,8 @@ export class MediaService {
       if (!isVisualClip && !audioTrackIds.has(clip.trackId)) continue;
       if (track.muted || clip.muted || clip.volume <= 0.0001) continue;
       if (!existsSync(asset.path)) throw new Error(`找不到素材文件：${asset.name}`);
-      let idx = clipInputMap.get(clip.id);
-      if (idx === undefined) {
-        const sourceDuration = clip.duration * clip.speed;
-        idx = addInput(['-ss', num(clip.sourceStart), '-t', num(sourceDuration), '-i', asset.path]);
-        clipInputMap.set(clip.id, idx);
-      }
       const sourceDuration = clip.duration * clip.speed;
+      const idx = addInput(['-ss', num(clip.sourceStart), '-t', num(sourceDuration), '-i', asset.path]);
       const chain: string[] = [];
       chain.push(`[${idx}:a]atrim=duration=${num(sourceDuration)}`);
       chain.push('asetpts=PTS-STARTPTS');

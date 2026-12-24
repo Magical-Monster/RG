@@ -7,10 +7,12 @@ import {
   clipsOnTrack,
   cueNeighbors,
   cueSnapCandidates,
+  findDropTargetClip,
   firstFreeStartAfter,
   hasOverlapAt,
   nearestFreeStart,
   orderedTracks,
+  resolveSwapDrop,
   snapTime,
 } from '../src/timelineOps';
 
@@ -98,4 +100,55 @@ test('orderedTracks groups video, audio and subtitle lanes', () => {
     { id: 'a2', kind: 'audio', name: '音频 2' },
   ];
   assert.deepEqual(orderedTracks(project).map((track) => track.id), ['v', 'a1', 'a2', 's']);
+});
+
+test('findDropTargetClip picks the most overlapped clip on the same track', () => {
+  const clips = [
+    makeClip('a', 0, 5),
+    makeClip('b', 8, 4),
+    makeClip('c', 14, 3),
+    makeClip('d', 4, 6, 'audio-1'),
+  ];
+  assert.equal(findDropTargetClip(clips, 'track-video', 'a', 7.5, 5)?.id, 'b');
+  assert.equal(findDropTargetClip(clips, 'track-video', 'a', 10, 5)?.id, 'b');
+  assert.equal(findDropTargetClip(clips, 'track-video', 'a', 12.5, 5)?.id, 'c');
+  assert.equal(findDropTargetClip(clips, 'track-video', 'a', 20, 5), undefined);
+  assert.equal(findDropTargetClip(clips, 'track-video', 'a', 11.9, 2), undefined);
+  assert.equal(findDropTargetClip(clips, 'track-video', 'b', 7.5, 5), undefined);
+  assert.equal(findDropTargetClip(clips, 'audio-1', 'a', 4, 2)?.id, 'd');
+});
+
+test('resolveSwapDrop swaps equal-length clips on a track', () => {
+  const clips = [makeClip('a', 0, 5), makeClip('b', 5, 5)];
+  const changes = new Map(resolveSwapDrop(clips, 'track-video', 'a', 'b').map((item) => [item.id, item.start]));
+  assert.equal(changes.get('a'), 5);
+  assert.equal(changes.get('b'), 0);
+  assert.equal(changes.size, 2);
+});
+
+test('resolveSwapDrop swaps unequal clips and pushes overlapping clips forward', () => {
+  const clips = [makeClip('a', 0, 5), makeClip('b', 5, 10)];
+  const changes = new Map(resolveSwapDrop(clips, 'track-video', 'a', 'b').map((item) => [item.id, item.start]));
+  assert.equal(changes.get('b'), 0);
+  assert.equal(changes.get('a'), 10);
+
+  const withNeighbor = [
+    makeClip('a', 0, 5),
+    makeClip('b', 8, 4),
+    makeClip('c', 12, 2),
+  ];
+  const pushed = new Map(resolveSwapDrop(withNeighbor, 'track-video', 'a', 'b').map((item) => [item.id, item.start]));
+  assert.equal(pushed.get('b'), 0);
+  assert.equal(pushed.get('a'), 8);
+  assert.equal(pushed.get('c'), 13);
+});
+
+test('resolveSwapDrop ignores clips outside the track and invalid ids', () => {
+  const clips = [makeClip('a', 0, 5), makeClip('b', 5, 5), makeClip('x', 0, 5, 'audio-1')];
+  const changes = new Map(resolveSwapDrop(clips, 'track-video', 'a', 'b').map((item) => [item.id, item.start]));
+  assert.ok(!changes.has('x'));
+  assert.equal(changes.get('a'), 5);
+  assert.equal(changes.get('b'), 0);
+  assert.equal(resolveSwapDrop(clips, 'track-video', 'a', 'a').length, 0);
+  assert.equal(resolveSwapDrop(clips, 'track-video', 'a', 'missing').length, 0);
 });

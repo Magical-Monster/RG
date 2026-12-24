@@ -125,7 +125,7 @@ export function App() {
       }
       if (key === 's' && !event.repeat) {
         event.preventDefault();
-        if (!state.splitAtPlayhead()) state.showToast('请先把播放头移到片段内部，再按 S 分割。', 'info');
+        if (!state.splitAtPlayhead()) state.showToast('请先把播放头移到未锁定的片段内部，再按 S 分割。', 'info');
         return;
       }
       if (key === 'm' && !event.repeat) {

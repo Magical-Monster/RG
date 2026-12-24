@@ -30,13 +30,20 @@ import { api, errorMessage } from './api';
 import {
   audioTracks,
   clipsOnTrack,
+  DEFAULT_IMAGE_CLIP_DURATION,
   firstFreeStartAfter,
   hasOverlapAt,
+  MAX_AUDIO_TRACKS,
+  MAX_VIDEO_TRACKS,
   nearestFreeStart,
   orderedTracks,
 } from './timelineOps';
 
 export type Selection = { type: 'clip'; id: string } | { type: 'cue'; id: string } | null;
+export interface AddAssetOptions {
+  trackId?: string;
+  start?: number;
+}
 export type InspectorTab = 'properties' | 'subtitles';
 export type ModalKind = 'asr' | 'export' | null;
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'unsaved' | 'error';
@@ -96,6 +103,7 @@ export interface EditorState {
   closePromptOpen: boolean;
   importing: boolean;
   importProgress: ImportProgress | null;
+  draggingAssetId: string | null;
   recoveredFromBackup: boolean;
 
   init: (bootstrap: Bootstrap) => void;
@@ -118,6 +126,7 @@ export interface EditorState {
   setMasterVolume: (volume: number) => void;
   toggleMasterMute: () => void;
   setImportProgress: (progress: ImportProgress | null) => void;
+  setDraggingAssetId: (assetId: string | null) => void;
 
   editProject: (mutator: (project: Project) => void, options?: EditOptions) => void;
   previewEdit: (mutator: (project: Project) => void) => void;
@@ -126,9 +135,14 @@ export interface EditorState {
   undo: () => void;
   redo: () => void;
 
-  addAssetToTimeline: (assetId: string) => void;
+  addAssetToTimeline: (assetId: string, options?: AddAssetOptions) => void;
+  addVideoTrack: () => void;
+  removeVideoTrack: (trackId: string) => void;
   addAudioTrack: () => void;
   removeAudioTrack: (trackId: string) => void;
+  renameTrack: (trackId: string, name: string) => void;
+  toggleTrackMute: (trackId: string) => void;
+  toggleTrackLock: (trackId: string) => void;
   splitAtPlayhead: () => boolean;
   duplicateSelection: () => boolean;
   trimClipToPlayhead: (edge: 'start' | 'end') => boolean;
@@ -162,6 +176,20 @@ function insertBeforeSubtitles(project: Project, track: Track): void {
   const subtitleIndex = project.tracks.findIndex((item) => item.kind === 'subtitle');
   if (subtitleIndex >= 0) project.tracks.splice(subtitleIndex, 0, track);
   else project.tracks.push(track);
+}
+
+function nextVideoTrackName(project: Project): string {
+  const used = new Set(project.tracks.map((track) => track.name));
+  let index = 1;
+  while (used.has(`叠加画面 ${index}`)) index += 1;
+  return `叠加画面 ${index}`;
+}
+
+/** New overlay video tracks are inserted above all existing video tracks (top of the stack). */
+function insertVideoTrack(project: Project, track: Track): void {
+  const firstVideoIndex = project.tracks.findIndex((item) => item.kind === 'video');
+  if (firstVideoIndex >= 0) project.tracks.splice(firstVideoIndex, 0, track);
+  else project.tracks.unshift(track);
 }
 
 function cloneProject(project: Project): Project {
@@ -296,6 +324,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     closePromptOpen: false,
     importing: false,
     importProgress: null,
+    draggingAssetId: null,
     recoveredFromBackup: false,
 
     init: (bootstrap) => {
@@ -429,6 +458,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
     setMasterVolume: (volume) => set({ masterVolume: clamp(volume, 0, 1), ...(volume > 0 ? { masterMuted: false } : {}) }),
     toggleMasterMute: () => set({ masterMuted: !get().masterMuted }),
     setImportProgress: (progress) => set({ importProgress: progress }),
+    setDraggingAssetId: (assetId) => set({ draggingAssetId: assetId }),
 
     editProject: (mutator, options) => commitEdit(mutator, options),
     previewEdit: (mutator) => previewEdit(mutator),
@@ -493,7 +523,7 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       });
     },
 
-    addAssetToTimeline: (assetId) => {
+    addAssetToTimeline: (assetId, options) => {
       const state = get();
       const asset = assetById(state.project, assetId);
       if (!asset) {
@@ -501,19 +531,43 @@ export const useEditorStore = create<EditorState>()((set, get) => {
         return;
       }
       const fps = state.project.settings.fps;
-      const desiredStart = roundToFrame(state.playhead, fps);
-      const duration = asset.kind === 'image' ? 5 : Math.max(0.1, roundTime(asset.duration));
+      const requestedStart = options?.start ?? state.playhead;
+      const desiredStart = roundToFrame(clamp(Number.isFinite(requestedStart) ? requestedStart : 0, 0, 24 * 3600), fps);
+      const duration = asset.kind === 'image' ? DEFAULT_IMAGE_CLIP_DURATION : Math.max(0.1, roundTime(asset.duration));
       const clipId = makeId('clip');
       let addedTrackName: string | null = null;
+      const requestedTrack = options?.trackId
+        ? state.project.tracks.find((track) => track.id === options.trackId)
+        : undefined;
+
+      if (asset.kind === 'video' || asset.kind === 'image') {
+        const targetTrack = requestedTrack?.kind === 'video' ? requestedTrack : primaryVideoTrack(state.project);
+        if (targetTrack.locked) {
+          showToast(`画面轨「${targetTrack.name}」已锁定，请先解锁后再添加素材。`, 'info');
+          return;
+        }
+      } else if (asset.kind === 'audio') {
+        if (requestedTrack?.kind === 'audio' && requestedTrack.locked) {
+          showToast(`音轨「${requestedTrack.name}」已锁定，请先解锁后再添加音频。`, 'info');
+          return;
+        }
+        if (requestedTrack?.kind !== 'audio') {
+          const currentAudio = audioTracks(state.project);
+          if (currentAudio.length >= MAX_AUDIO_TRACKS && currentAudio.every((track) => track.locked)) {
+            showToast('音频轨均已锁定，请先解锁后再添加音频。', 'info');
+            return;
+          }
+        }
+      }
 
       commitEdit((draft) => {
         if (draft.clips.some((clip) => clip.id === clipId)) return;
         if (asset.kind === 'video' || asset.kind === 'image') {
-          let videoTrack = draft.tracks.find((track) => track.kind === 'video');
-          if (!videoTrack) {
-            videoTrack = primaryVideoTrack(draft);
-            draft.tracks.unshift(videoTrack);
-          }
+          let videoTrack = requestedTrack?.kind === 'video'
+            ? draft.tracks.find((track) => track.id === requestedTrack.id)
+            : undefined;
+          if (!videoTrack) videoTrack = primaryVideoTrack(draft);
+          if (!draft.tracks.some((track) => track.id === videoTrack.id)) draft.tracks.unshift(videoTrack);
           const start = nearestFreeStart(draft.clips, videoTrack.id, desiredStart, duration);
           draft.clips.push({
             id: clipId,
@@ -529,19 +583,22 @@ export const useEditorStore = create<EditorState>()((set, get) => {
           });
         } else {
           const tracks = audioTracks(draft);
-          let target = tracks.find((track) => !hasOverlapAt(draft, track.id, desiredStart, duration));
+          let target = requestedTrack?.kind === 'audio'
+            ? tracks.find((track) => track.id === requestedTrack.id)
+            : undefined;
           if (!target) {
-            if (tracks.length < 3) {
+            target = tracks.find((track) => !track.locked && !hasOverlapAt(draft, track.id, desiredStart, duration));
+          }
+          if (!target) {
+            if (tracks.length < MAX_AUDIO_TRACKS) {
               addedTrackName = nextAudioTrackName(draft);
               target = { id: makeId('track'), kind: 'audio', name: addedTrackName };
               insertBeforeSubtitles(draft, target);
             } else {
-              target = tracks[0];
+              target = tracks.find((track) => !track.locked) ?? tracks[0];
             }
           }
-          const start = tracks.includes(target)
-            ? nearestFreeStart(draft.clips, target.id, desiredStart, duration)
-            : desiredStart;
+          const start = nearestFreeStart(draft.clips, target.id, desiredStart, duration);
           draft.clips.push({
             id: clipId,
             assetId: asset.id,
@@ -561,10 +618,45 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       }
     },
 
+    addVideoTrack: () => {
+      const current = get().project;
+      const videos = current.tracks.filter((track) => track.kind === 'video');
+      if (videos.length >= MAX_VIDEO_TRACKS) {
+        showToast(`最多支持 ${MAX_VIDEO_TRACKS} 条画面轨（含主画面轨），可先删除叠加画面轨。`, 'info');
+        return;
+      }
+      const name = nextVideoTrackName(current);
+      commitEdit((draft) => {
+        insertVideoTrack(draft, { id: makeId('track'), kind: 'video', name });
+      });
+      showToast(`已新增叠加画面轨「${name}」（位于画面轨最上层）`, 'success');
+    },
+
+    removeVideoTrack: (trackId) => {
+      const state = get();
+      const track = state.project.tracks.find((item) => item.id === trackId && item.kind === 'video');
+      if (!track) return;
+      if (track.id === primaryVideoTrack(state.project).id) {
+        showToast('主画面轨不能删除，可删除叠加画面轨。', 'info');
+        return;
+      }
+      if (track.locked) {
+        showToast('轨道已锁定，请先解锁后再删除。', 'info');
+        return;
+      }
+      const clipCount = state.project.clips.filter((clip) => clip.trackId === trackId).length;
+      const selectedClipRemoved = state.selection?.type === 'clip'
+        && state.project.clips.some((clip) => clip.id === state.selection?.id && clip.trackId === trackId);
+      commitEdit((draft) => {
+        draft.clips = draft.clips.filter((clip) => clip.trackId !== trackId);
+        draft.tracks = draft.tracks.filter((item) => item.id !== trackId);
+      }, selectedClipRemoved ? { selection: null, pause: true } : { pause: state.playing && clipCount > 0 });
+    },
+
     addAudioTrack: () => {
       const current = get().project;
-      if (audioTracks(current).length >= 3) {
-        showToast('最多支持 3 条音频轨，可先删除空音轨或复用现有轨道。', 'info');
+      if (audioTracks(current).length >= MAX_AUDIO_TRACKS) {
+        showToast(`最多支持 ${MAX_AUDIO_TRACKS} 条音频轨，可先删除空音轨或复用现有轨道。`, 'info');
         return;
       }
       const name = nextAudioTrackName(current);
@@ -578,6 +670,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       const state = get();
       const track = state.project.tracks.find((item) => item.id === trackId && item.kind === 'audio');
       if (!track) return;
+      if (track.locked) {
+        showToast('轨道已锁定，请先解锁后再删除。', 'info');
+        return;
+      }
       const clipCount = state.project.clips.filter((clip) => clip.trackId === trackId).length;
       const selectedClipRemoved = state.selection?.type === 'clip'
         && state.project.clips.some((clip) => clip.id === state.selection?.id && clip.trackId === trackId);
@@ -587,12 +683,55 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       }, selectedClipRemoved ? { selection: null, pause: true } : { pause: state.playing && clipCount > 0 });
     },
 
+    renameTrack: (trackId, name) => {
+      const state = get();
+      const track = state.project.tracks.find((item) => item.id === trackId);
+      if (!track) return;
+      const next = (name || '').trim().slice(0, 24);
+      if (!next) {
+        showToast('轨道名称不能为空。', 'info');
+        return;
+      }
+      if (next === track.name) return;
+      commitEdit((draft) => {
+        const target = draft.tracks.find((item) => item.id === trackId);
+        if (target) target.name = next;
+      });
+    },
+
+    toggleTrackMute: (trackId) => {
+      const state = get();
+      const track = state.project.tracks.find((item) => item.id === trackId);
+      if (!track || track.kind === 'subtitle') return;
+      const nextMuted = !track.muted;
+      commitEdit((draft) => {
+        const target = draft.tracks.find((item) => item.id === trackId);
+        if (target) target.muted = nextMuted;
+      });
+      showToast(nextMuted ? `已静音轨道「${track.name}」` : `已取消静音「${track.name}」`, 'info');
+    },
+
+    toggleTrackLock: (trackId) => {
+      const state = get();
+      const track = state.project.tracks.find((item) => item.id === trackId);
+      if (!track || track.kind === 'subtitle') return;
+      const nextLocked = !track.locked;
+      commitEdit((draft) => {
+        const target = draft.tracks.find((item) => item.id === trackId);
+        if (target) target.locked = nextLocked;
+      });
+      showToast(nextLocked ? `已锁定轨道「${track.name}」` : `已解锁轨道「${track.name}」`, 'info');
+    },
+
     splitAtPlayhead: () => {
       const state = get();
       const fps = state.project.settings.fps;
       const t = roundToFrame(state.playhead, fps);
+      const trackById = new Map(state.project.tracks.map((track) => [track.id, track]));
       const candidates = state.project.clips.filter(
-        (clip) => t > clip.start + MIN_CLIP_DURATION && t < clip.start + clip.duration - MIN_CLIP_DURATION,
+        (clip) => !trackById.get(clip.trackId)?.locked
+          && t > clip.start + MIN_CLIP_DURATION
+          && t < clip.start + clip.duration - MIN_CLIP_DURATION,
       );
       if (candidates.length === 0) return false;
       const selectedCandidate = state.selection?.type === 'clip'
@@ -632,6 +771,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       if (state.selection?.type !== 'clip') return false;
       const clip = state.project.clips.find((item) => item.id === state.selection?.id);
       if (!clip) return false;
+      if (state.project.tracks.find((track) => track.id === clip.trackId)?.locked) {
+        showToast('轨道已锁定，无法复制片段。', 'info');
+        return false;
+      }
       const newId = makeId('clip');
       const start = firstFreeStartAfter(state.project.clips, clip.trackId, clip.start + clip.duration, clip.duration, clip.id);
       commitEdit((draft) => {
@@ -647,6 +790,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       if (!clip) return false;
       const asset = assetById(state.project, clip.assetId);
       if (!asset) return false;
+      if (state.project.tracks.find((track) => track.id === clip.trackId)?.locked) {
+        showToast('轨道已锁定，无法修剪片段。', 'info');
+        return false;
+      }
       const fps = state.project.settings.fps;
       const t = roundToFrame(state.playhead, fps);
       const clipEnd = clip.start + clip.duration;
@@ -700,6 +847,10 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       if (!clip) return;
       const asset = assetById(state.project, clip.assetId);
       if (!asset || asset.kind === 'image') return;
+      if (state.project.tracks.find((track) => track.id === clip.trackId)?.locked) {
+        showToast('轨道已锁定，无法修改片段速度。', 'info');
+        return;
+      }
       const nextSpeed = Math.round(clamp(speed, 0.25, 4) * 100) / 100;
       const remaining = Math.max(0, asset.duration - clip.sourceStart);
       const maxDuration = remaining / nextSpeed;
@@ -722,6 +873,11 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       if (!state.selection) return;
       const selection = state.selection;
       if (selection.type === 'clip') {
+        const clip = state.project.clips.find((item) => item.id === selection.id);
+        if (clip && state.project.tracks.find((track) => track.id === clip.trackId)?.locked) {
+          showToast('轨道已锁定，请先解锁后再删除片段。', 'info');
+          return;
+        }
         commitEdit((draft) => {
           const target = draft.clips.find((clip) => clip.id === selection.id);
           if (!target) return;

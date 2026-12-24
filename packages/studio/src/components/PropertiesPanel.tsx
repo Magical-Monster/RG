@@ -74,10 +74,12 @@ function ClipInspector({ clipId }: { clipId: string }) {
   const inside = playhead > clip.start + 0.06 && playhead < end - 0.06;
   const selected = selection?.type === 'clip' && selection.id === clipId;
   const isImage = asset.kind === 'image';
+  const locked = Boolean(project.tracks.find((track) => track.id === clip.trackId)?.locked);
   const speedOptions = Array.from(new Set([0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, clip.speed])).sort((a, b) => a - b);
   const usedSource = clip.duration * clip.speed;
 
   const toggleMute = () => {
+    if (locked) return;
     editProject((draft) => {
       const target = draft.clips.find((item) => item.id === clip.id);
       if (target) target.muted = !target.muted;
@@ -85,6 +87,7 @@ function ClipInspector({ clipId }: { clipId: string }) {
   };
 
   const setFit = (fit: Clip['fit']) => {
+    if (locked) return;
     editProject((draft) => {
       const target = draft.clips.find((item) => item.id === clip.id);
       if (target) target.fit = fit;
@@ -92,6 +95,7 @@ function ClipInspector({ clipId }: { clipId: string }) {
   };
 
   const trimTo = (edge: 'start' | 'end') => {
+    if (locked) return;
     pause();
     const ok = trimClipToPlayhead(edge);
     if (!ok) showToast('播放头需要位于片段内部，且修剪后仍要保留有效长度。', 'info');
@@ -113,6 +117,13 @@ function ClipInspector({ clipId }: { clipId: string }) {
           </div>
         </div>
       </div>
+
+      {locked && (
+        <div className="inspector-section muted-card">
+          <strong>轨道已锁定</strong>
+          <p>解锁时间线左侧的轨道锁后，才能移动、修剪或修改此片段。</p>
+        </div>
+      )}
 
       <div className="inspector-section">
         <div className="section-head">
@@ -139,10 +150,10 @@ function ClipInspector({ clipId }: { clipId: string }) {
           <strong>{secondsLabel(clip.sourceStart)}</strong>
         </div>
         <div className="trim-actions">
-          <button type="button" className="btn btn-secondary btn-xs" disabled={!inside || !selected} onClick={() => trimTo('start')} title="把播放头位置设为片段的新起点">
+          <button type="button" className="btn btn-secondary btn-xs" disabled={!inside || !selected || locked} onClick={() => trimTo('start')} title="把播放头位置设为片段的新起点">
             以播放头设为入点
           </button>
-          <button type="button" className="btn btn-secondary btn-xs" disabled={!inside || !selected} onClick={() => trimTo('end')} title="把播放头位置设为片段的新终点">
+          <button type="button" className="btn btn-secondary btn-xs" disabled={!inside || !selected || locked} onClick={() => trimTo('end')} title="把播放头位置设为片段的新终点">
             以播放头设为出点
           </button>
         </div>
@@ -160,6 +171,7 @@ function ClipInspector({ clipId }: { clipId: string }) {
               className="select-control"
               value={clip.speed}
               aria-label="片段播放速度"
+              disabled={locked}
               onChange={(event) => {
                 pause();
                 setClipSpeed(clip.id, Number(event.target.value));
@@ -178,6 +190,7 @@ function ClipInspector({ clipId }: { clipId: string }) {
               <button
                 type="button"
                 className={`icon-btn img-btn ${clip.muted ? 'is-on' : ''}`}
+                disabled={locked}
                 onClick={toggleMute}
                 title={clip.muted ? '取消静音' : '静音此片段'}
                 aria-label={clip.muted ? '取消静音' : '静音此片段'}
@@ -190,6 +203,7 @@ function ClipInspector({ clipId }: { clipId: string }) {
                 min={0}
                 max={100}
                 step={1}
+                disabled={locked}
                 onChange={(value) => {
                   previewEdit((draft) => {
                     const target = draft.clips.find((item) => item.id === clip.id);
@@ -217,6 +231,7 @@ function ClipInspector({ clipId }: { clipId: string }) {
             <button
               type="button"
               className={clip.fit !== 'cover' ? 'is-active' : ''}
+              disabled={locked}
               onClick={() => setFit('contain')}
             >
               完整显示
@@ -224,6 +239,7 @@ function ClipInspector({ clipId }: { clipId: string }) {
             <button
               type="button"
               className={clip.fit === 'cover' ? 'is-active' : ''}
+              disabled={locked}
               onClick={() => setFit('cover')}
             >
               填满画幅
@@ -237,10 +253,10 @@ function ClipInspector({ clipId }: { clipId: string }) {
         <button
           type="button"
           className="btn btn-secondary btn-sm action-grow"
-          disabled={!inside || !selected}
+          disabled={!inside || !selected || locked}
           onClick={() => {
             pause();
-            if (!splitAtPlayhead()) showToast('请先把播放头移到片段内部。', 'info');
+            if (!splitAtPlayhead()) showToast('请先把播放头移到未锁定的片段内部。', 'info');
           }}
           title="在播放头处分割（S）"
         >
@@ -250,11 +266,12 @@ function ClipInspector({ clipId }: { clipId: string }) {
         <button
           type="button"
           className="btn btn-secondary btn-sm action-grow"
+          disabled={locked}
           onClick={() => {
             pause();
             if (!duplicateSelection()) showToast('复制失败，请重试。', 'error');
           }}
-          title="复制此片段"
+          title={locked ? '轨道已锁定' : '复制此片段'}
         >
           <Copy size={14} />
           复制
@@ -262,11 +279,12 @@ function ClipInspector({ clipId }: { clipId: string }) {
         <button
           type="button"
           className="btn btn-danger-ghost btn-sm action-grow"
+          disabled={locked}
           onClick={() => {
             pause();
             removeSelection();
           }}
-          title="删除片段（Delete）"
+          title={locked ? '轨道已锁定' : '删除片段（Delete）'}
         >
           <Trash2 size={14} />
           删除

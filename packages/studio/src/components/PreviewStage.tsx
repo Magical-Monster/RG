@@ -88,7 +88,7 @@ function clipSourceTime(clip: Clip, asset: MediaAsset, playhead: number): number
 function syncVideoFrame(element: HTMLVideoElement, clip: Clip, asset: MediaAsset): void {
   const state = useEditorStore.getState();
   if (state.playing) return;
-  if (activeVisualClip(state.project, state.playhead)?.id !== clip.id) return;
+  if (state.playhead < clip.start - 1e-6 || state.playhead >= clip.start + clip.duration - 1e-6) return;
   const target = clipSourceTime(clip, asset, state.playhead);
   if (Math.abs(element.currentTime - target) > 0.02) {
     try {
@@ -219,12 +219,12 @@ export function PreviewStage() {
       const element = videoRefs.current.get(clip.id);
       if (!element) continue;
       const track = tracksById.get(clip.trackId);
-      const active = activeClip?.id === clip.id;
+      const inRange = playhead >= clip.start - 1e-6 && playhead < clip.start + clip.duration - 1e-6;
       const sourceTime = clipSourceTime(clip, asset, playhead);
       element.playbackRate = Math.min(4, Math.max(0.25, clip.speed));
       element.volume = Math.min(1, Math.max(0, masterVolume * clip.volume));
       element.muted = Boolean(clip.muted || masterMuted || track?.muted);
-      if (!active) {
+      if (!inRange) {
         if (!element.paused) element.pause();
         continue;
       }
@@ -423,7 +423,7 @@ export function PreviewStage() {
                 <p>
                   {project.assets.length === 0
                     ? '像搭积木一样组合画面、声音与字幕，所有处理都在本机完成。'
-                    : '点击左侧素材卡片即可加入时间线；拖动边缘修剪，找好节奏后再渲染成片。'}
+                    : '点击或拖动左侧素材卡片到时间线；支持多条画面轨与音轨，拖动边缘修剪，找好节奏后再渲染成片。'}
                 </p>
                 <div className="stage-empty-actions">
                   {demoAvailable && (

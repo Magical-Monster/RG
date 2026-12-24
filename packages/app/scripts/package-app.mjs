@@ -6,8 +6,10 @@ import path from 'node:path';
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const appDir = path.resolve(scriptDir, '..');
 const repoRoot = path.resolve(appDir, '../..');
-const stagingDir = path.join(repoRoot, 'build', 'app-staging');
-const output = path.join(repoRoot, 'build', 'yingjian-studio.asar');
+const buildDir = path.join(repoRoot, 'build');
+const stagingDir = path.join(buildDir, 'app-staging');
+const output = path.join(buildDir, 'yingjian-studio.asar');
+const tmpOutput = path.join(buildDir, `yingjian-studio.tmp-${process.pid}.asar`);
 const appPackageSource = JSON.parse(await fs.readFile(path.join(appDir, 'package.json'), 'utf8'));
 
 for (const required of ['dist/main/index.cjs', 'dist/preload/index.cjs', 'dist/renderer/index.html']) {
@@ -31,7 +33,38 @@ const appPackage = {
   private: true,
 };
 await fs.writeFile(path.join(stagingDir, 'package.json'), JSON.stringify(appPackage, null, 2) + '\n', 'utf8');
-await fs.rm(output, { force: true });
-await createPackage(stagingDir, output);
-const stat = await fs.stat(output);
-console.log(`打包完成: ${output} (${(stat.size / 1024).toFixed(0)} KB)`);
+
+await fs.rm(tmpOutput, { force: true });
+await createPackage(stagingDir, tmpOutput);
+
+let finalOutput = output;
+try {
+  await fs.rm(output, { force: true });
+  await fs.rename(tmpOutput, output);
+} catch (error) {
+  if (error && (error.code === 'EBUSY' || error.code === 'EPERM' || error.code === 'EACCES')) {
+    finalOutput = path.join(buildDir, `yingjian-studio.${Date.now()}.asar`);
+    await fs.rename(tmpOutput, finalOutput);
+    console.warn(
+      `提示: ${path.basename(output)} 被其他进程占用，本次包改写为 ${path.basename(finalOutput)}；install-app 会自动选择最新包。`,
+    );
+  } else {
+    await fs.rm(tmpOutput, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+const stat = await fs.stat(finalOutput);
+console.log(`打包完成: ${finalOutput} (${(stat.size / 1024).toFixed(0)} KB)`);
+
+// Best-effort cleanup of older temporary/fallback archives (skip locked or latest files).
+try {
+  for (const name of await fs.readdir(buildDir)) {
+    if (name === path.basename(finalOutput) || name === 'yingjian-studio.asar') continue;
+    if (/^yingjian-studio\.(?:tmp-)?\d+\.asar$/.test(name)) {
+      await fs.rm(path.join(buildDir, name), { force: true }).catch(() => undefined);
+    }
+  }
+} catch {
+  /* ignore cleanup errors */
+}

@@ -74,6 +74,7 @@ export function MediaPanel() {
   const importProgress = useEditorStore((state) => state.importProgress);
   const demoAvailable = useEditorStore((state) => state.demoAvailable);
   const addAssetToTimeline = useEditorStore((state) => state.addAssetToTimeline);
+  const setDraggingAssetId = useEditorStore((state) => state.setDraggingAssetId);
   const importFromPicker = useEditorStore((state) => state.importFromPicker);
   const importDemoLibrary = useEditorStore((state) => state.importDemoLibrary);
   const loadDemoProject = useEditorStore((state) => state.loadDemoProject);
@@ -214,8 +215,18 @@ export function MediaPanel() {
                 key={asset.id}
                 type="button"
                 className="asset-card"
+                draggable
+                onDragStart={(event) => {
+                  event.dataTransfer.setData('application/x-yingjian-asset', asset.id);
+                  event.dataTransfer.setData('text/plain', asset.name);
+                  event.dataTransfer.effectAllowed = 'copy';
+                  const art = event.currentTarget.querySelector('.asset-art');
+                  if (art) event.dataTransfer.setDragImage(art, 56, 36);
+                  setDraggingAssetId(asset.id);
+                }}
+                onDragEnd={() => setDraggingAssetId(null)}
                 onClick={() => addAssetToTimeline(asset.id)}
-                title={`${asset.name}\n${KIND_LABEL[asset.kind]} · ${asset.kind === 'image' ? `${asset.width ?? '?'}×${asset.height ?? '?'}` : formatDuration(asset.duration)} · ${formatBytes(asset.size)}\n点击添加到时间线`}
+                title={`${asset.name}\n${KIND_LABEL[asset.kind]} · ${asset.kind === 'image' ? `${asset.width ?? '?'}×${asset.height ?? '?'}` : formatDuration(asset.duration)} · ${formatBytes(asset.size)}\n点击添加，或拖到时间线轨道`}
               >
                 <AssetArtwork asset={asset} />
                 <div className="asset-card-body">
@@ -233,7 +244,7 @@ export function MediaPanel() {
             ))}
           </div>
         )}
-        <p className="media-footer-note">点击素材卡片即可加入时间线 · 支持把文件拖进窗口导入</p>
+        <p className="media-footer-note">点击素材卡片即可加入时间线，也可直接拖到对应轨道 · 支持把文件拖进窗口导入</p>
       </div>
     </aside>
   );
