@@ -52,6 +52,244 @@ npm run build --workspace @yingjian/studio     # 输出 ../../dist/renderer
 - ASR 结果通过 `applySubtitles` 写入项目，自动选中第一条并切到字幕面板。
 - 绝对不能在 UI 里自行生成/解析 `yj-media://` 的路径；只使用 `assetUrl(id)` / `thumbUrl(id)`。
 
+## 主要功能实现代码
+
+下面按功能摘录本包关键实现，便于对照理解。代码块中的 `// …` 表示省略了与说明无关的部分，完整实现以链接到的源码文件为准。
+
+### 编辑与撤销：`commitEdit` 与拖拽手势
+
+所有会写入项目的修改都通过 `commitEdit` 生成新项目对象：旧 `project` 压入 `past`、清空 `future`，最多保留 120 步。拖拽/滑杆先用 `previewEdit` 实时改当前项目但不记历史，pointerup 时 `endGesture` 才压入一次历史。实现见 [`src/store.ts`](src/store.ts)。
+
+```ts
+const commitEdit = (mutator: (project: Project) => void, options?: EditOptions) => {
+  const state = get();
+  const previous = state.project;
+  const draft = cloneProject(previous);
+  mutator(draft);
+  draft.updatedAt = Date.now();
+  const past = [...state.past, previous].slice(-MAX_HISTORY);
+  // …根据 draft 修正 selection / playhead / playing / inspectorTab…
+  set({
+    project: draft,
+    past,
+    future: [],
+    selection,
+    playhead,
+    seekVersion,
+    playing,
+    inspectorTab,
+    dirty: true,
+    saveStatus: 'unsaved',
+  });
+};
+
+const previewEdit = (mutator: (project: Project) => void) => {
+  const state = get();
+  if (!state.ready) return;
+  const draft = cloneProject(state.project);
+  mutator(draft);
+  draft.updatedAt = Date.now();
+  const duration = getProjectDuration(draft);
+  const playhead = Math.min(state.playhead, duration);
+  const playing = duration <= 0.001 ? false : state.playing;
+  set({ project: draft, playhead, playing, dirty: true, saveStatus: 'unsaved' });
+};
+```
+
+```ts
+beginGesture: () => {
+  if (!get().gestureBase) set({ gestureBase: get().project });
+},
+endGesture: () => {
+  const state = get();
+  if (!state.gestureBase) return;
+  if (state.project !== state.gestureBase) {
+    set({
+      past: [...state.past, state.gestureBase].slice(-MAX_HISTORY),
+      future: [],
+      gestureBase: null,
+    });
+  } else {
+    set({ gestureBase: null });
+  }
+},
+```
+
+`Timeline.tsx` 的片段拖动就是按这个模式实现的：`beginGesture()` → 多次 `previewEdit(...)` 更新 `clip.start` → `finishGesture()` 里的 `endGesture()`。
+
+### 播放头处分割：`splitAtPlayhead`
+
+分割点先按项目 fps 对齐；左右两段的时长都必须不小于 50 ms。右段继承源片段的 `sourceStart` 并加上左段时长 × 速度，确保画面原声与视频仍然连续。实现见 [`src/store.ts`](src/store.ts)。
+
+```ts
+splitAtPlayhead: () => {
+  const state = get();
+  const fps = state.project.settings.fps;
+  const t = roundToFrame(state.playhead, fps);
+  const candidates = state.project.clips.filter(
+    (clip) => t > clip.start + MIN_CLIP_DURATION && t < clip.start + clip.duration - MIN_CLIP_DURATION,
+  );
+  if (candidates.length === 0) return false;
+  const selectedCandidate = state.selection?.type === 'clip'
+    ? candidates.find((clip) => clip.id === state.selection?.id)
+    : undefined;
+  // …按轨道顺序排序候选，优先使用选中的片段…
+  const clip = selectedCandidate ?? candidates[0];
+  const rightId = makeId('clip');
+  let rightSelected = false;
+  commitEdit((draft) => {
+    const index = draft.clips.findIndex((item) => item.id === clip.id);
+    if (index < 0) return;
+    const leftDuration = roundToFrame(t - clip.start, fps);
+    const rightDuration = roundToFrame(clip.duration - leftDuration, fps);
+    if (leftDuration < MIN_CLIP_DURATION || rightDuration < MIN_CLIP_DURATION) return;
+    const right = {
+      ...clip,
+      id: rightId,
+      start: t,
+      duration: rightDuration,
+      sourceStart: clip.sourceStart + leftDuration * clip.speed,
+    };
+    const left = { ...clip, duration: leftDuration };
+    draft.clips.splice(index, 1, left, right);
+    rightSelected = true;
+  }, { selection: { type: 'clip', id: rightId }, pause: true, inspectorTab: 'properties' });
+  return rightSelected;
+},
+```
+
+### 字幕时间编辑：重叠校验
+
+修改开始/结束时间前先校验合法性和与其他 cue 的重叠；通过后仍通过 `commitEdit` 写入，所以可以 Ctrl+Z 撤销。实现见 [`src/store.ts`](src/store.ts)。
+
+```ts
+setCueTiming: (cueId, start, end) => {
+  const state = get();
+  const cue = state.project.subtitles.find((item) => item.id === cueId);
+  if (!cue) return { ok: false, message: '字幕不存在' };
+  const s = roundTime(Math.max(0, Number(start)));
+  const e = roundTime(Number(end));
+  if (!Number.isFinite(s) || !Number.isFinite(e)) return { ok: false, message: '请输入有效的字幕时间' };
+  // …时间未变化时直接返回；结束时间过早时报错…
+  if (e - s < 0.05) return { ok: false, message: '结束时间必须晚于开始时间' };
+  const conflicts = state.project.subtitles.some(
+    (other) => other.id !== cueId && s < other.end - 1e-4 && e > other.start + 1e-4,
+  );
+  if (conflicts) return { ok: false, message: '该时间范围与另一条字幕重叠' };
+  commitEdit((draft) => {
+    const target = draft.subtitles.find((item) => item.id === cueId);
+    if (!target) return;
+    target.start = s;
+    target.end = e;
+    draft.subtitles.sort((a, b) => a.start - b.start || a.end - b.end);
+  });
+  return { ok: true };
+},
+```
+
+### 播放时钟与音画同步
+
+播放器没有把每个媒体元素的 `timeupdate` 当作主时钟，而是由 `requestAnimationFrame` 推进 `playhead`；每次 `playhead` 变化时，所有视频/音频元素计算自己的源时间、播放速率、音量并跟上主时钟。实现见 [`src/components/PreviewStage.tsx`](src/components/PreviewStage.tsx)。
+
+```ts
+function usePlaybackDriver(): void {
+  const playing = useEditorStore((state) => state.playing);
+
+  useEffect(() => {
+    if (!playing) return;
+    const store = useEditorStore;
+    let anchorTime = store.getState().playhead;
+    let anchorPerf = performance.now();
+    let raf = 0;
+    const unsubscribe = store.subscribe((state, previous) => {
+      if (state.seekVersion !== previous.seekVersion) {
+        anchorTime = state.playhead;
+        anchorPerf = performance.now();
+      }
+    });
+    const tick = (now: number) => {
+      const state = store.getState();
+      if (!state.playing) return;
+      const duration = getProjectDuration(state.project);
+      if (duration <= 0.02) {
+        state.setPlaying(false);
+        return;
+      }
+      const time = anchorTime + (now - anchorPerf) / 1000;
+      if (time >= duration) {
+        state.seekTo(duration);
+        state.setPlaying(false);
+        return;
+      }
+      state.setPlayheadPlayback(time);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      unsubscribe();
+    };
+  }, [playing]);
+}
+
+function clipSourceTime(clip: Clip, asset: MediaAsset, playhead: number): number {
+  const relative = Math.max(0, playhead - clip.start);
+  const maxSource = Math.max(0, asset.duration - 0.02);
+  return Math.max(0, Math.min(maxSource, clip.sourceStart + relative * clip.speed));
+}
+```
+
+```ts
+// visualsWithAssets.forEach(...) 中每个视频元素：
+const sourceTime = clipSourceTime(clip, asset, playhead);
+element.playbackRate = Math.min(4, Math.max(0.25, clip.speed));
+element.volume = Math.min(1, Math.max(0, masterVolume * clip.volume));
+element.muted = Boolean(clip.muted || masterMuted || track?.muted);
+if (!active) {
+  if (!element.paused) element.pause();
+  continue;
+}
+// 暂停时对齐 currentTime；播放时按需 play()，偏差超过 0.18s 时再次纠正
+```
+
+### 关闭前保存确认
+
+主进程拦截窗口关闭后发送 `window:close-requested`；`App.tsx` 订阅它：无脏状态直接 `confirmClose()`，有未保存修改则打开 `CloseConfirmModal`，由用户选择保存并退出、不保存或取消。实现见 [`src/App.tsx`](src/App.tsx) 与 [`src/components/CloseConfirmModal.tsx`](src/components/CloseConfirmModal.tsx)。
+
+```ts
+const unsubscribeClose = api.onCloseRequested(() => {
+  const state = useEditorStore.getState();
+  if (state.closePromptOpen) return;
+  if (!state.ready || !state.dirty) {
+    void api.confirmClose();
+    return;
+  }
+  state.pause();
+  state.setClosePromptOpen(true);
+});
+```
+
+```ts
+const saveAndClose = async () => {
+  setSaving(true);
+  setError('');
+  const ok = await saveCurrent({ silent: true });
+  if (!ok) {
+    setSaving(false);
+    setError('保存失败，请检查本地项目数据目录是否可写，然后重试。');
+    return;
+  }
+  setClosePromptOpen(false);
+  try {
+    await api.confirmClose();
+  } catch (caught) {
+    setSaving(false);
+    setClosePromptOpen(true);
+    setError(errorMessage(caught));
+  }
+};
+```
+
 ## 验收重点
 
 - 播放器的画面、视频原音与音频轨同步；时间码与项目 fps 一致。

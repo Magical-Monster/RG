@@ -31,6 +31,156 @@
 - 媒体请求只通过素材 id 查找，不接受客户端路径，防止渲染层任意读取文件。
 - `YingjianApi` 是渲染层与主进程之间的契约；修改通道名或参数前需要同步成员 B（调用方）和成员 D（主进程实现方）。
 
+## 主要功能实现代码
+
+下面按功能摘录本包的关键代码，便于对照理解。代码块中的 `// …` 表示省略了与说明无关的部分，完整实现以链接到的源码文件为准。
+
+### 数据清洗：`sanitizeProject`
+
+`project.json` 和渲染层提交的项目都先经过这个纯函数：补默认值、删除引用了不存在素材或轨道的片段、把数值限制在合法范围内，并用 `normalizeCues` 消除字幕重叠。实现见 [`src/timeline.ts`](src/timeline.ts)。
+
+```ts
+export function sanitizeProject(raw: unknown): Project {
+  const fallback = createDefaultProject();
+  if (!raw || typeof raw !== 'object') return fallback;
+  const src = raw as Partial<Project> & Record<string, unknown>;
+  // …读取 settings / subtitleStyle，并用 num()/color() 逐项校验…
+
+  const tracks = Array.isArray(src.tracks) && src.tracks.length > 0
+    ? (src.tracks as Track[]).filter((t) => t && typeof t.id === 'string' && ['video', 'audio', 'subtitle'].includes(t.kind))
+    : fallback.tracks;
+  if (!tracks.some((t) => t.kind === 'video')) tracks.unshift(fallback.tracks[0]);
+  if (!tracks.some((t) => t.kind === 'subtitle')) tracks.push(fallback.tracks[1]);
+  const trackIds = new Set(tracks.map((t) => t.id));
+
+  const assets = Array.isArray(src.assets)
+    ? (src.assets as MediaAsset[]).filter((a) => a && typeof a.id === 'string' && typeof a.path === 'string')
+    : [];
+  const assetIds = new Set(assets.map((a) => a.id));
+  const clips = Array.isArray(src.clips)
+    ? (src.clips as Clip[])
+        .filter((c) => c && typeof c.id === 'string' && assetIds.has(c.assetId) && trackIds.has(c.trackId))
+        .map((c) => ({
+          ...c,
+          start: num(c.start, 0, 0, 24 * 3600),
+          duration: num(c.duration, 0.1, 0.02, 24 * 3600),
+          sourceStart: num(c.sourceStart, 0, 0, 24 * 3600),
+          speed: num(c.speed, 1, 0.1, 8),
+          volume: num(c.volume, 1, 0, 2),
+        }))
+    : [];
+  const subtitles = Array.isArray(src.subtitles)
+    ? normalizeCues(
+        (src.subtitles as SubtitleCue[]).filter(
+          (c) => c && typeof c.id === 'string' && typeof c.start === 'number' && typeof c.end === 'number' && typeof c.text === 'string',
+        ),
+      )
+    : [];
+
+  // …组装并返回 Project（schema/name/settings/assets/tracks/clips/subtitles/时间戳）
+}
+```
+
+### 项目存储：`StudioStore`
+
+`saveProject` 先清洗项目，再通过 `saveChain` 把并发保存串行化；写入 `project.json.tmp` 后 `rename`，保证磁盘上的文件始终是完整 JSON。`init()` 读取失败时会把坏文件备份为 `project.broken-*.json` 并重置。实现见 [`src/store.ts`](src/store.ts)。
+
+```ts
+async saveProject(raw: unknown): Promise<{ savedAt: number }> {
+  const project = sanitizeProject(raw);
+  project.createdAt = this.project.createdAt;
+  project.updatedAt = Date.now();
+  this.project = project;
+  this.refreshRegistry();
+  const snapshot = JSON.stringify(project, null, 2);
+  const file = this.projectFile;
+  const tmp = `${file}.tmp`;
+  const task = this.saveChain.then(async () => {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(tmp, snapshot, 'utf8');
+    await fs.rename(tmp, file);
+  });
+  this.saveChain = task.catch(() => undefined);
+  await task;
+  return { savedAt: project.updatedAt };
+}
+```
+
+### 本地媒体协议：`handleMediaRequest`
+
+`yj-media://asset/<id>` 和 `yj-media://thumb/<id>` 只按素材 id 查表，不接受客户端直接传路径；文件通过 `createReadStream` 按 HTTP Range 返回，浏览器的视频、音频元素因此可以正常拖动进度。实现见 [`src/protocol.ts`](src/protocol.ts)。
+
+```ts
+export async function handleMediaRequest(store: StudioStore | null, request: Request): Promise<Response> {
+  if (!store) return new Response('Not ready', { status: 503, headers: COMMON_HEADERS });
+  const url = new URL(request.url);
+  const kind = url.hostname; // asset | thumb
+  const rawId = url.pathname.split('/').filter(Boolean)[0];
+  if (!rawId || (kind !== 'asset' && kind !== 'thumb')) {
+    return new Response('Not found', { status: 404, headers: COMMON_HEADERS });
+  }
+  const id = decodeURIComponent(rawId);
+  const asset = store.findAsset(id);
+  if (!asset) return new Response('Not found', { status: 404, headers: COMMON_HEADERS });
+
+  let filePath: string;
+  let ext: string;
+  if (kind === 'thumb') {
+    filePath = store.getThumbPath(id);
+    ext = 'jpg';
+  } else {
+    filePath = asset.path;
+    ext = asset.ext;
+  }
+  // …stat 文件、组装 Content-Type / Accept-Ranges / Cache-Control 等响应头…
+
+  const range = parseByteRange(request.headers.get('range'), size);
+  if (range === 'invalid') {
+    return new Response(null, { status: 416, headers: { ...baseHeaders, 'Content-Range': `bytes */${size}` } });
+  }
+  if (range) {
+    const headers = {
+      ...baseHeaders,
+      'Content-Length': String(range.end - range.start + 1),
+      'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+    };
+    if (request.method === 'HEAD') return new Response(null, { status: 206, headers });
+    const stream = createReadStream(filePath, { start: range.start, end: range.end });
+    return new Response(Readable.toWeb(stream) as unknown as BodyInit, { status: 206, headers });
+  }
+  // …无 Range 时返回 200 与完整文件流…
+}
+```
+
+### 渲染进程桥接：`preload.ts`
+
+主进程能力只通过 `contextBridge` 暴露为 `window.yingjian`：请求/响应走 `ipcRenderer.invoke`，导入、转写、导出进度和关闭请求走 `subscribe`。渲染层不需要也不允许直接接触 `ipcRenderer` 或 Node 模块。实现见 [`src/preload.ts`](src/preload.ts)。
+
+```ts
+function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
+  const listener = (_event: Electron.IpcRendererEvent, payload: T) => callback(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+const api: YingjianApi = {
+  bootstrap: () => ipcRenderer.invoke('app:bootstrap'),
+  saveProject: (project: Project) => ipcRenderer.invoke('project:save', project),
+  transcribe: (request: AsrRequest) => ipcRenderer.invoke('asr:transcribe', request),
+  exportVideo: (request: ExportRequest, outputPath: string) => ipcRenderer.invoke('export:video', request, outputPath),
+  onImportProgress: (callback) => subscribe<ImportProgress>('import:progress', callback),
+  onAsrProgress: (callback) => subscribe<AsrProgress>('asr:progress', callback),
+  onCloseRequested: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('window:close-requested', listener);
+    return () => ipcRenderer.removeListener('window:close-requested', listener);
+  },
+  // …其余 IPC 方法…
+};
+
+contextBridge.exposeInMainWorld('yingjian', api);
+```
+
 ## 本地命令
 
 ```powershell
