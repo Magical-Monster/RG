@@ -30,6 +30,18 @@ function whisperExecutable(vendorDir: string): string {
 }
 
 /**
+ * whisper-cli (b5907 Windows build) crashes with 0xC0000409 when the model path
+ * passed to `-m` is a non-ASCII absolute path (e.g. an install folder with Chinese
+ * characters). Passing paths relative to the spawn cwd keeps all arguments ASCII
+ * when the app and vendor directory share a common parent.
+ */
+function cliPathFromWorkDir(workDir: string, targetPath: string): string {
+  const relative = path.relative(workDir, targetPath);
+  if (!relative || path.isAbsolute(relative)) return targetPath;
+  return relative;
+}
+
+/**
  * Local speech-to-text using whisper.cpp. Audio is extracted from the edited
  * timeline, transcribed on this machine, then converted into editable cues.
  * Chinese output (auto-detected or forced) is normalized to Simplified Chinese.
@@ -104,15 +116,15 @@ export class AsrService {
     const threads = Math.max(2, Math.min(8, os.cpus().length - 1 || 4));
     const args = [
       '-m',
-      this.modelPath,
+      cliPathFromWorkDir(workDir, this.modelPath),
       '-f',
-      wavPath,
+      cliPathFromWorkDir(workDir, wavPath),
       '-l',
       language || 'auto',
       '-osrt',
       '-oj',
       '-of',
-      outPrefix,
+      cliPathFromWorkDir(workDir, outPrefix),
       '-np',
       '-pp',
       '-t',
@@ -171,7 +183,10 @@ export class AsrService {
         handleProgress('\n', true);
         if (code !== 0) {
           const detail = `${stderr}\n${stdout}`.split(/\r?\n/).filter((line) => line.trim()).slice(-4).join(' | ');
-          reject(new Error(`语音识别失败（退出码 ${code}）：${detail || '未知错误'}`));
+          const crashHint = code === 3221226505 || code === -1073740791
+            ? 'Whisper 引擎异常退出（0xC0000409），请检查程序或模型是否位于特殊字符路径，或尝试移到纯英文目录后重试。'
+            : '未知错误';
+          reject(new Error(`语音识别失败（退出码 ${code}）：${detail || crashHint}`));
           return;
         }
         try {

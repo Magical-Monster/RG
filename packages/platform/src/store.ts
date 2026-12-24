@@ -104,4 +104,23 @@ export class StudioStore {
     await task;
     return { savedAt: project.updatedAt };
   }
+
+  /** Replaces the single stored project (used by project import), keeping the imported timestamps. */
+  async replaceProject(raw: unknown): Promise<{ savedAt: number }> {
+    const project = sanitizeProject(raw);
+    project.updatedAt = Date.now();
+    const snapshot = JSON.stringify(project, null, 2);
+    const file = this.projectFile;
+    const tmp = `${file}.tmp`;
+    const task = this.saveChain.then(async () => {
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(tmp, snapshot, 'utf8');
+      await fs.rename(tmp, file);
+    });
+    this.saveChain = task.catch(() => undefined);
+    await task;
+    this.project = project;
+    this.refreshRegistry();
+    return { savedAt: project.updatedAt };
+  }
 }

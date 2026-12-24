@@ -5,3 +5,4 @@
 export * from './store';
 export * from './media-types';
 export * from './protocol';
+export * from './projectFile';

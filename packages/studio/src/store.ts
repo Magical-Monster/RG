@@ -107,6 +107,7 @@ export interface EditorState {
   recoveredFromBackup: boolean;
 
   init: (bootstrap: Bootstrap) => void;
+  applyImportedProject: (project: Project, savedAt?: number, missingAssets?: string[]) => void;
   saveCurrent: (options?: { silent?: boolean }) => Promise<boolean>;
   setClosePromptOpen: (open: boolean) => void;
   setInitError: (message: string) => void;
@@ -357,6 +358,39 @@ export const useEditorStore = create<EditorState>()((set, get) => {
       });
       if (bootstrap.recoveredFromBackup) {
         showToast('检测到损坏的项目文件，已备份并载入新的项目。', 'info');
+      }
+    },
+
+    applyImportedProject: (project, savedAt, missingAssets) => {
+      const imported = sanitizeProject(project);
+      const firstVisual = visualClips(imported)[0];
+      const initialPlayhead = firstVisual && !activeVisualClip(imported, 0) ? firstVisual.start : 0;
+      const stamp = savedAt ?? Date.now();
+      set({
+        project: imported,
+        selection: null,
+        playhead: initialPlayhead,
+        playing: false,
+        seekVersion: get().seekVersion + 1,
+        past: [],
+        future: [],
+        gestureBase: null,
+        inspectorTab: 'properties',
+        modal: null,
+        closePromptOpen: false,
+        dirty: false,
+        saveStatus: 'saved',
+        lastSavedAt: stamp,
+        draggingAssetId: null,
+      });
+      if (missingAssets && missingAssets.length > 0) {
+        const names = missingAssets.slice(0, 3).join('、');
+        showToast(
+          `已导入项目「${imported.name}」，但有 ${missingAssets.length} 个素材文件找不到（${names}${missingAssets.length > 3 ? ' 等' : ''}），请重新导入素材。`,
+          'info',
+        );
+      } else {
+        showToast(`已导入项目「${imported.name}」，共 ${imported.assets.length} 个素材`, 'success');
       }
     },
 

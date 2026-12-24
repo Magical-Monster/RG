@@ -18,6 +18,8 @@ function subscribe<T>(channel: string, callback: (payload: T) => void): () => vo
 const api: YingjianApi = {
   bootstrap: () => ipcRenderer.invoke('app:bootstrap'),
   saveProject: (project: Project) => ipcRenderer.invoke('project:save', project),
+  exportProjectFile: (project: Project) => ipcRenderer.invoke('project:exportFile', project),
+  importProjectFile: () => ipcRenderer.invoke('project:importFile'),
   pickAndImport: (kind) => ipcRenderer.invoke('media:pickAndImport', kind),
   importPaths: (paths: string[]) => ipcRenderer.invoke('media:importPaths', paths),
   importDemo: () => ipcRenderer.invoke('media:importDemo'),

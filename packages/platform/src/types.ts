@@ -181,9 +181,25 @@ export interface SaveSubtitleResult {
 
 export interface AsrTranscribeResult extends AsrResult {}
 
+export interface ProjectFileExportResult {
+  canceled?: boolean;
+  outputPath?: string;
+  fileName?: string;
+}
+
+export interface ProjectFileImportResult {
+  canceled?: boolean;
+  project?: Project;
+  savedAt?: number;
+  fileName?: string;
+  missingAssets?: string[];
+}
+
 export interface YingjianApi {
   bootstrap(): Promise<Bootstrap>;
   saveProject(project: Project): Promise<{ savedAt: number }>;
+  exportProjectFile(project: Project): Promise<ProjectFileExportResult>;
+  importProjectFile(): Promise<ProjectFileImportResult>;
   pickAndImport(kind: 'files' | 'folder'): Promise<ImportResult | null>;
   importPaths(paths: string[]): Promise<ImportResult>;
   importDemo(): Promise<ImportResult>;

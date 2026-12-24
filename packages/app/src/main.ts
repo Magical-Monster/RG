@@ -12,6 +12,9 @@ import type {
   ExportResult,
   ImportProgress,
   ImportResult,
+  Project,
+  ProjectFileExportResult,
+  ProjectFileImportResult,
   SaveSubtitleResult,
   SubtitleFileResult,
 } from '@yingjian/platform';
@@ -20,15 +23,18 @@ import { AsrService } from '@yingjian/captions/node';
 import { MediaService } from './media';
 import {
   IMAGE_EXTENSIONS,
+  PROJECT_FILE_EXTENSION,
   StudioStore,
   SUBTITLE_EXTENSIONS,
   VIDEO_EXTENSIONS,
   AUDIO_EXTENSIONS,
   extensionOf,
   isSubtitleFile,
+  parseProjectFile,
   registerMediaProtocol,
   registerMediaScheme,
   safeFileStem,
+  serializeProjectFile,
 } from '@yingjian/platform/node';
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
@@ -118,6 +124,18 @@ function ensureMp4Extension(filePath: string): string {
   return extensionOf(filePath) === 'mp4' ? filePath : `${filePath}.mp4`;
 }
 
+function ensureProjectFileExtension(filePath: string): string {
+  const ext = extensionOf(filePath);
+  return ext === PROJECT_FILE_EXTENSION || ext === 'json' ? filePath : `${filePath}.${PROJECT_FILE_EXTENSION}`;
+}
+
+function projectExportFileName(name: string): string {
+  const d = new Date();
+  const day = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const time = `${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+  return `${safeFileStem(name || '映间作品')}-${day}-${time}.${PROJECT_FILE_EXTENSION}`;
+}
+
 function registerIpc(): void {
   const handle = (channel: string, listener: (...args: any[]) => any) => {
     ipcMain.handle(channel, async (_event, ...args) => listener(...args));
@@ -143,6 +161,56 @@ function registerIpc(): void {
     if (!store) throw new Error('应用尚未初始化');
     if (!project || typeof project !== 'object') throw new Error('项目数据无效');
     return await store.saveProject(project);
+  });
+
+  handle('project:exportFile', async (project: unknown): Promise<ProjectFileExportResult> => {
+    if (!mainWindow) throw new Error('窗口不可用');
+    if (!project || typeof project !== 'object') throw new Error('项目数据无效');
+    const rawName = typeof (project as { name?: unknown }).name === 'string' ? (project as { name: string }).name : '映间作品';
+    const picked = await dialog.showSaveDialog(mainWindow, {
+      title: '导出项目文件',
+      defaultPath: path.join(defaultDirectory('documents'), projectExportFileName(rawName)),
+      filters: [{ name: '映间工程文件', extensions: [PROJECT_FILE_EXTENSION, 'json'] }],
+    });
+    if (picked.canceled || !picked.filePath) return { canceled: true };
+    const target = ensureProjectFileExtension(picked.filePath);
+    const content = serializeProjectFile(project as Project, { appVersion: app.getVersion() });
+    const temp = `${target}.tmp-${process.pid}-${Date.now()}`;
+    await fs.writeFile(temp, content, 'utf8');
+    try {
+      await fs.rename(temp, target);
+    } catch (error) {
+      await fs.rm(temp, { force: true }).catch(() => undefined);
+      throw error;
+    }
+    return { canceled: false, outputPath: target, fileName: path.basename(target) };
+  });
+
+  handle('project:importFile', async (): Promise<ProjectFileImportResult> => {
+    if (!mainWindow || !store) throw new Error('窗口不可用');
+    const picked = await dialog.showOpenDialog(mainWindow, {
+      title: '导入项目文件',
+      defaultPath: defaultDirectory('documents'),
+      properties: ['openFile'],
+      filters: [{ name: '映间工程文件', extensions: [PROJECT_FILE_EXTENSION, 'json'] }],
+    });
+    if (picked.canceled || picked.filePaths.length === 0) return { canceled: true };
+    const sourcePath = picked.filePaths[0];
+    const text = await fs.readFile(sourcePath, 'utf8');
+    const project = parseProjectFile(text);
+    const missingAssets: string[] = [];
+    for (const asset of project.assets) {
+      if (!existsSync(asset.path)) missingAssets.push(asset.name);
+      asset.thumb = Boolean(asset.thumb && existsSync(store.getThumbPath(asset.id)));
+    }
+    const saved = await store.replaceProject(project);
+    return {
+      canceled: false,
+      project: store.getProject(),
+      savedAt: saved.savedAt,
+      fileName: path.basename(sourcePath),
+      ...(missingAssets.length > 0 ? { missingAssets } : {}),
+    };
   });
 
   const runImport = async (kind: 'files' | 'folder'): Promise<ImportResult | null> => {

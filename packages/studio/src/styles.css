@@ -536,7 +536,8 @@ code {
   flex: none;
 }
 
-.titlebar-save-btn {
+.titlebar-save-btn,
+.titlebar-project-btn {
   height: 31px;
   padding: 0 10px;
   font-size: 12px;
@@ -3508,6 +3509,7 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
   .titlebar { gap: 12px; padding-left: 12px; }
   .brand-studio { display: none; }
   .brand-divider { display: none; }
+  .titlebar-project-btn span { display: none; }
   .preview-header { padding: 0 14px; }
   .preview-body { padding: 2px 14px 10px; }
   .transport { padding: 0 14px; gap: 10px; }
@@ -3520,9 +3522,11 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 5px; }
 
 @media (max-width: 1160px) {
   .titlebar-save-btn span,
-  .titlebar-caption-btn span { display: none; }
+  .titlebar-caption-btn span,
+  .titlebar-project-btn span { display: none; }
   .titlebar-save-btn,
-  .titlebar-caption-btn { padding: 0 9px; }
+  .titlebar-caption-btn,
+  .titlebar-project-btn { padding: 0 9px; }
   .save-status span { display: none; }
   .project-name-input { width: clamp(95px, 18vw, 190px); }
   .preview-meta .meta-pill:not(.meta-pill-time) { display: none; }

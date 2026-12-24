@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Archive,
   Check,
   Download,
+  FolderOpen,
   LoaderCircle,
   Minus,
   Save,
@@ -11,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { getProjectDuration } from '@yingjian/platform';
-import { api } from '../api';
+import { api, errorMessage } from '../api';
 import { useEditorStore } from '../store';
 
 function formatSavedTime(time: number | null): string {
@@ -29,8 +31,11 @@ export function TitleBar() {
   const saveCurrent = useEditorStore((state) => state.saveCurrent);
   const setProjectName = useEditorStore((state) => state.setProjectName);
   const setModal = useEditorStore((state) => state.setModal);
+  const showToast = useEditorStore((state) => state.showToast);
+  const applyImportedProject = useEditorStore((state) => state.applyImportedProject);
   const [draft, setDraft] = useState(name);
   const [maximized, setMaximized] = useState(false);
+  const [projectBusy, setProjectBusy] = useState<'import' | 'export' | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -53,6 +58,36 @@ export function TitleBar() {
     const trimmed = draft.trim() || '未命名作品';
     setDraft(trimmed);
     if (trimmed !== name) setProjectName(trimmed);
+  };
+
+  const handleImportProject = async () => {
+    if (projectBusy) return;
+    const state = useEditorStore.getState();
+    if (state.dirty && !window.confirm('当前项目有未保存的修改，导入项目将替换当前项目。是否继续？')) return;
+    setProjectBusy('import');
+    try {
+      const result = await api.importProjectFile();
+      if (result.canceled || !result.project) return;
+      state.applyImportedProject(result.project, result.savedAt, result.missingAssets);
+    } catch (error) {
+      showToast(`导入项目失败：${errorMessage(error)}`, 'error');
+    } finally {
+      setProjectBusy(null);
+    }
+  };
+
+  const handleExportProject = async () => {
+    if (projectBusy) return;
+    setProjectBusy('export');
+    try {
+      const result = await api.exportProjectFile(useEditorStore.getState().project);
+      if (result.canceled || !result.outputPath) return;
+      showToast(`项目已导出：${result.fileName ?? result.outputPath}`, 'success');
+    } catch (error) {
+      showToast(`导出项目失败：${errorMessage(error)}`, 'error');
+    } finally {
+      setProjectBusy(null);
+    }
   };
 
   const savedText = saveStatus === 'saving'
@@ -124,6 +159,28 @@ export function TitleBar() {
       <div className="titlebar-spacer" />
 
       <div className="titlebar-actions">
+        <button
+          type="button"
+          className="btn btn-subtle titlebar-project-btn"
+          disabled={projectBusy !== null}
+          onClick={() => void handleImportProject()}
+          title="导入 .yjproj 项目文件（替换当前项目，素材仍按原路径引用）"
+          data-testid="titlebar-import-project"
+        >
+          {projectBusy === 'import' ? <LoaderCircle size={15} className="spin" /> : <FolderOpen size={15} />}
+          <span>导入项目</span>
+        </button>
+        <button
+          type="button"
+          className="btn btn-subtle titlebar-project-btn"
+          disabled={projectBusy !== null}
+          onClick={() => void handleExportProject()}
+          title="导出当前项目为 .yjproj 文件（不含素材副本）"
+          data-testid="titlebar-export-project"
+        >
+          {projectBusy === 'export' ? <LoaderCircle size={15} className="spin" /> : <Archive size={15} />}
+          <span>导出项目</span>
+        </button>
         <button
           type="button"
           className="btn btn-subtle titlebar-save-btn"
